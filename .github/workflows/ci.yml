@@ -1,68 +1,137 @@
 name: CI/CD
 
+# PRs e develop: apenas testes, análise e build das imagens.
+# main e tags v*: além disso, publica as imagens multi-arch no GitHub Container Registry (CD).
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
+    tags: ['v*']
   pull_request:
+    branches: [main, develop]
 
 permissions:
   contents: read
 
+# Uma execução por ref; em PRs, um novo push cancela a execução anterior.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   quality:
     name: Lint e testes
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-go@v5
+      - name: Configurar Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
 
+      # Sem ffmpeg os testes de integração do extrator são ignorados (skip).
       - name: Instalar ffmpeg (testes de integração do extrator)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
 
       - name: Formatação (gofmt)
-        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "::error::Arquivos fora do padrão gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
 
       - name: Análise estática (go vet)
         run: go vet ./...
 
+      - name: Vulnerabilidades conhecidas (govulncheck)
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+      # Os testes de integração usam Testcontainers (Docker já disponível no ubuntu-latest).
       - name: Testes com race detector e cobertura
         run: go test ./... -race -coverprofile=coverage.out -covermode=atomic
 
-      # Quality gate: casos de uso, handlers HTTP e consumidores precisam de ao menos 75% de cobertura.
-      - name: Cobertura mínima do núcleo (75%)
+      # Quality gate: mínimo de 75% de cobertura, desconsiderando os mesmos caminhos
+      # de sonar.coverage.exclusions (composition roots e clientes finos de infraestrutura).
+      - name: Cobertura mínima (75%)
         run: |
-          go test $(go list ./... | grep -E '/usecase|/httpapi|/processor/adapter/(consumer|archive|ffmpeg)|/pkg/auth') -coverprofile=core.out > /dev/null
-          total=$(go tool cover -func=core.out | awk '/^total:/ {sub("%", "", $3); print $3}')
-          echo "Cobertura do núcleo: ${total}%"
-          awk -v t="$total" 'BEGIN { exit (t < 75) }'
+          module=$(go list -m)
+          excluded="^${module}/(cmd/|pkg/logger/|pkg/config/|pkg/storage/|pkg/postgres/|pkg/messaging/rabbitmq\.go|internal/testinfra/)"
+          { head -n 1 coverage.out; tail -n +2 coverage.out | grep -Ev "$excluded"; } > coverage.filtered.out
+          total=$(go tool cover -func=coverage.filtered.out | awk '/^total:/ {sub("%", "", $NF); print $NF}')
+          echo "Cobertura (com exclusões): ${total}%"
+          if awk -v t="$total" 'BEGIN { exit !(t < 75) }'; then
+            echo "::error::Cobertura de ${total}% abaixo do mínimo de 75%."
+            exit 1
+          fi
 
-      - uses: actions/upload-artifact@v4
+      - name: Publicar relatório de cobertura
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage
           path: coverage.out
+          if-no-files-found: error
+
+  sonar:
+    name: SonarCloud
+    needs: quality
+    runs-on: ubuntu-latest
+    steps:
+      # Histórico completo para o Sonar identificar código novo e autoria (blame).
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Baixar relatório de cobertura
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage
+
+      # O quality gate do SonarCloud é obrigatório: sem o token o pipeline falha.
+      - name: Verificar SONAR_TOKEN
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [ -z "$SONAR_TOKEN" ]; then
+            echo "::error::Secret SONAR_TOKEN não configurado. O quality gate do SonarCloud é obrigatório."
+            exit 1
+          fi
+
+      # Configuração em sonar-project.properties (aguarda o resultado do quality gate).
+      - name: Análise SonarCloud
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
   compose:
     name: Validar docker-compose
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - run: docker compose config --quiet
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Validar docker-compose.yml
+        run: docker compose -f docker-compose.yml config --quiet
+
+      - name: Validar docker-compose.prod.yml
+        run: docker compose -f docker-compose.prod.yml config --quiet
 
   images:
-    name: Build ${{ matrix.service }}
-    needs: [quality, compose]
+    name: Imagem ${{ matrix.service }}
+    needs: [quality, sonar, compose]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+    env:
+      # Publica somente em push na main ou em tags v*.
+      PUBLISH: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
+      LOCAL_IMAGE: fiapx-${{ matrix.service }}:scan
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { service: auth-service, target: runtime }
@@ -70,33 +139,69 @@ jobs:
           - { service: processor-worker, target: worker-runtime }
           - { service: notification-service, target: runtime }
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Configurar QEMU (build multi-arch)
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - name: Configurar Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Build local (linux/amd64) em todos os eventos, para a varredura de vulnerabilidades.
+      - name: Build local para varredura
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          build-args: SERVICE=${{ matrix.service }}
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: ${{ env.LOCAL_IMAGE }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+      - name: Varredura de vulnerabilidades (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.LOCAL_IMAGE }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          vuln-type: os,library
+          exit-code: '1'
 
       - name: Login no GHCR
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: docker/login-action@v3
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # O metadata-action converte o nome da imagem para minúsculas.
       - name: Metadados da imagem
         id: meta
-        uses: docker/metadata-action@v5
+        if: env.PUBLISH == 'true'
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/${{ github.repository_owner }}/fiapx-${{ matrix.service }}
           tags: |
-            type=sha
+            type=sha,prefix=sha-
             type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
 
-      # Em PRs apenas compila; na main publica as imagens no GitHub Container Registry (CD).
-      - uses: docker/build-push-action@v6
+      - name: Build e publicação multi-arch
+        if: env.PUBLISH == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           target: ${{ matrix.target }}
           build-args: SERVICE=${{ matrix.service }}
-          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          platforms: linux/amd64,linux/arm64
+          push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.service }}
