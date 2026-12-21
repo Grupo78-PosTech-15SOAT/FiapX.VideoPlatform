@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FIAP X · Processador de Vídeos</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">X</span> FIAP X <small>Processador de Vídeos</small></div>
+    <div id="session" class="session" hidden>
+      <span id="userName"></span>
+      <button id="logoutBtn" class="ghost">Sair</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- Autenticação -->
+    <section id="authView" class="card narrow">
+      <div class="tabs">
+        <button class="tab active" data-tab="login">Entrar</button>
+        <button class="tab" data-tab="register">Criar conta</button>
+      </div>
+      <form id="loginForm" class="form">
+        <label>E-mail <input name="email" type="email" required autocomplete="email"></label>
+        <label>Senha <input name="password" type="password" required autocomplete="current-password"></label>
+        <button type="submit">Entrar</button>
+      </form>
+      <form id="registerForm" class="form" hidden>
+        <label>Nome <input name="name" required autocomplete="name"></label>
+        <label>E-mail <input name="email" type="email" required autocomplete="email"></label>
+        <label>Senha <input name="password" type="password" minlength="8" required autocomplete="new-password"></label>
+        <button type="submit">Criar conta</button>
+      </form>
+      <p id="authMsg" class="msg" role="alert"></p>
+    </section>
+
+    <!-- Área logada -->
+    <section id="appView" hidden>
+      <div class="card">
+        <h2>Enviar vídeos</h2>
+        <label id="dropzone" class="dropzone">
+          <input id="fileInput" type="file" accept="video/*" multiple hidden>
+          <strong>Arraste vídeos aqui</strong> ou clique para selecionar
+          <span class="hint">mp4, avi, mov, mkv, wmv, flv, webm · vários arquivos de uma vez</span>
+        </label>
+        <ul id="uploads" class="uploads"></ul>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Meus vídeos</h2>
+          <span class="hint">Atualiza automaticamente</span>
+        </div>
+        <table>
+          <thead><tr><th>Arquivo</th><th>Tamanho</th><th>Status</th><th>Frames</th><th>Enviado em</th><th></th></tr></thead>
+          <tbody id="videos"><tr><td colspan="6" class="empty">Nenhum vídeo enviado ainda.</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
