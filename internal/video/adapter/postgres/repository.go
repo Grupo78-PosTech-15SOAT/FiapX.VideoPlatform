@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -55,8 +56,12 @@ func (r *Repository) ListByUser(ctx context.Context, userID string) ([]domain.Vi
 	return videos, nil
 }
 
-// FindByID busca um vídeo pelo ID.
+// FindByID busca um vídeo pelo ID. Um ID que não é UUID não identifica
+// nenhum vídeo, então resulta em ErrNotFound em vez de erro do banco.
 func (r *Repository) FindByID(ctx context.Context, id string) (domain.Video, error) {
+	if uuid.Validate(id) != nil {
+		return domain.Video{}, domain.ErrNotFound
+	}
 	rows, err := r.db.Query(ctx, selectVideo+` WHERE id = $1::uuid`, id)
 	if err != nil {
 		return domain.Video{}, fmt.Errorf("buscar vídeo: %w", err)
