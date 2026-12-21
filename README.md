@@ -1,5 +1,8 @@
 # FIAP X: Plataforma de Processamento de Vídeos
 
+[![CI](https://github.com/Grupo78-PosTech-15SOAT/FiapX.VideoPlatform/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Grupo78-PosTech-15SOAT/FiapX.VideoPlatform/actions/workflows/ci.yml)
+[![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=Grupo78-PosTech-15SOAT_FiapX.VideoPlatform&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=Grupo78-PosTech-15SOAT_FiapX.VideoPlatform)
+
 Hackathon da Pós-Tech SOAT, Fase 5. É a evolução do protótipo `projeto-fiapx` (monólito síncrono) para uma arquitetura de **microsserviços em Go**, orientada a eventos com **RabbitMQ**, que processa vários vídeos em paralelo, não perde requisições em picos e notifica o usuário em caso de erro.
 
 O usuário envia um ou mais vídeos e o sistema extrai os frames (1 por segundo) e gera um `.zip` para download.
@@ -31,7 +34,8 @@ Prometheus + Grafana coletam as métricas de todos os serviços e das filas.
 | Notificação de erro | notification-service envia e-mail (Mailpit) |
 | Persistência | PostgreSQL + MinIO (S3) |
 | Escalabilidade | Serviços stateless, competing consumers, `SKIP LOCKED` no outbox |
-| Testes / CI/CD | `go test` (unitários, HTTP e integração com ffmpeg), GitHub Actions com quality gate e publicação das imagens no GHCR |
+| Testes | `go test -race`: unitários, HTTP, integração com ffmpeg e com PostgreSQL/Redis reais via Testcontainers; cobertura ≥ 75% (mesmas exclusões do Sonar) |
+| CI/CD | GitHub Actions: lint, govulncheck, testes, quality gate do SonarCloud, scan Trivy e publicação multi-arch das imagens no GHCR ([detalhes](#cicd)) |
 | Monitoramento | Prometheus + Grafana (dashboard provisionado) |
 
 ## Como executar
@@ -97,8 +101,14 @@ curl -s -OJ localhost:8080/api/videos/<id>/download -H "Authorization: Bearer $T
 ## Desenvolvimento
 
 ```powershell
-go test ./... -cover        # testes (os de ffmpeg rodam se o binário estiver no PATH)
+go test ./... -race -cover  # testes (os de ffmpeg rodam se o binário estiver no PATH)
 go vet ./...
+```
+
+Os testes de integração dos repositórios (PostgreSQL com os scripts reais de `db/init` e Redis) sobem contêineres com **Testcontainers** e precisam do Docker em execução; sem Docker, eles são ignorados. No Windows com Docker Desktop pode ser necessário desativar o Ryuk:
+
+```powershell
+$env:TESTCONTAINERS_RYUK_DISABLED="true"; go test ./... -race
 ```
 
 Estrutura (Clean Architecture por serviço, em um monorepo):
@@ -115,3 +125,48 @@ deploy/                  nginx, prometheus, grafana (datasource + dashboard)
 web/                     front-end estático
 .github/workflows/ci.yml pipeline de CI/CD
 ```
+
+## CI/CD
+
+O pipeline ([.github/workflows/ci.yml](.github/workflows/ci.yml)) roda em todo PR e push para `develop`/`main` e em tags `v*`:
+
+| Etapa | O que verifica |
+|---|---|
+| Lint e testes | `gofmt`, `go vet`, `govulncheck`, `go test -race` (inclui integração com Testcontainers) e cobertura ≥ 75% (mesmas exclusões do Sonar) |
+| SonarCloud | Quality gate (bugs, vulnerabilidades, code smells, duplicação e cobertura do código novo) |
+| Validar docker-compose | `docker compose config` do `docker-compose.yml` e do `docker-compose.prod.yml` |
+| Imagem `<serviço>` | Build da imagem, scan **Trivy** (bloqueia vulnerabilidade CRITICAL com correção disponível) e, quando aplicável, push multi-arch (amd64/arm64) |
+
+O que é publicado em cada evento:
+
+| Evento | Publica? | Tags |
+|---|---|---|
+| PR ou push na `develop` | Não (só testes, build e scan) | — |
+| Push na `main` | Sim | `latest`, `sha-<commit curto>` |
+| Tag `vX.Y.Z` | Sim | `X.Y.Z`, `X.Y` |
+
+As imagens são públicas no GitHub Container Registry:
+
+- `ghcr.io/grupo78-postech-15soat/fiapx-auth-service`
+- `ghcr.io/grupo78-postech-15soat/fiapx-video-service`
+- `ghcr.io/grupo78-postech-15soat/fiapx-processor-worker`
+- `ghcr.io/grupo78-postech-15soat/fiapx-notification-service`
+
+Para subir o ambiente com as imagens publicadas, sem build local, use o [docker-compose.prod.yml](docker-compose.prod.yml) (projeto `fiapx-prod`; derrube antes o ambiente de desenvolvimento, pois as portas são as mesmas):
+
+```powershell
+docker compose -f docker-compose.prod.yml up -d                            # latest
+$env:IMAGE_TAG="0.1.0"; docker compose -f docker-compose.prod.yml up -d    # release específica
+```
+
+```bash
+IMAGE_TAG=0.1.0 docker compose -f docker-compose.prod.yml up -d
+```
+
+## Fluxo de contribuição
+
+- `develop` é a branch de integração; `main` é a branch de entrega (padrão do repositório).
+- Crie a branch a partir da `develop` e abra o PR **para a `develop`**. Apenas PRs de release vão para a `main`.
+- Ambas as branches são protegidas: PR obrigatório, 1 aprovação de um membro da organização (aprovações caem a cada novo push), checks obrigatórios verdes e regras valendo também para administradores.
+- Merge somente por **squash**; a branch é apagada após o merge.
+- Release: PR `develop` → `main` e, após o merge, tag `vX.Y.Z` na `main` (`git tag v0.1.0 && git push origin v0.1.0`), que publica as imagens versionadas.
