@@ -94,7 +94,7 @@ As variáveis configuráveis estão em [.env.example](.env.example).
 Pré-requisitos: **Docker**, **kind**, **kubectl** e **helm** no PATH. As portas são as mesmas do Compose, então derrube-o antes (`docker compose down`).
 
 ```powershell
-./scripts/k8s.ps1             # imagens publicadas no GHCR (latest); -Tag 0.1.0 para uma release
+./scripts/k8s.ps1             # imagens publicadas no GHCR (latest); -Tag 1.0.0 para uma release
 ./scripts/k8s.ps1 -Build      # imagens construídas a partir do código local
 ./scripts/k8s.ps1 -Remover    # apaga o cluster
 ```
@@ -121,7 +121,7 @@ kubectl -n fiapx create configmap fiapx-web                 --from-file=web
 kubectl -n fiapx create configmap fiapx-grafana-datasources --from-file=deploy/grafana/provisioning/datasources
 kubectl -n fiapx create configmap fiapx-grafana-providers   --from-file=deploy/grafana/provisioning/dashboards
 kubectl -n fiapx create configmap fiapx-grafana-dashboards  --from-file=deploy/grafana/dashboards
-helm upgrade --install fiapx deploy/helm/fiapx -n fiapx -f deploy/helm/fiapx/values-local.yaml --set-string image.tag=0.1.0 --wait
+helm upgrade --install fiapx deploy/helm/fiapx -n fiapx -f deploy/helm/fiapx/values-local.yaml --set-string image.tag=1.0.0 --wait
 ```
 
 Sem esses ConfigMaps os pods do Postgres, do gateway e do Grafana ficam presos em `ContainerCreating`. Para só renderizar os manifestos com um Helm antigo (que assume Kubernetes 1.29), passe a versão do cluster: `helm template fiapx deploy/helm/fiapx -f deploy/helm/fiapx/values-local.yaml --kube-version 1.30.0`.
@@ -214,11 +214,11 @@ Para subir o ambiente com as imagens publicadas, sem build local, use o [docker-
 
 ```powershell
 docker compose -f docker-compose.prod.yml up -d                            # latest
-$env:IMAGE_TAG="0.1.0"; docker compose -f docker-compose.prod.yml up -d    # release específica
+$env:IMAGE_TAG="1.0.0"; docker compose -f docker-compose.prod.yml up -d    # release específica
 ```
 
 ```bash
-IMAGE_TAG=0.1.0 docker compose -f docker-compose.prod.yml up -d
+IMAGE_TAG=1.0.0 docker compose -f docker-compose.prod.yml up -d
 ```
 
 ## Fluxo de contribuição
