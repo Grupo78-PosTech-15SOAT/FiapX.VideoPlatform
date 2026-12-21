@@ -13,8 +13,8 @@ O protótipo apresentado aos investidores (`projeto-fiapx/main.go`) é um monól
 | Notificação em caso de erro | `notification-service` consome `video.failed` e envia e-mail (Mailpit em dev); sucesso também é notificado (configurável) |
 | Persistência | PostgreSQL (database-per-service) + MinIO (S3) para os arquivos |
 | Escalabilidade | Serviços stateless, storage externo, competing consumers, relay com `SKIP LOCKED` (suporta réplicas) |
-| Qualidade | Clean Architecture por serviço, testes unitários/HTTP/integração com ffmpeg, quality gate de cobertura no CI |
-| CI/CD | GitHub Actions: gofmt, vet, testes com `-race`, cobertura ≥ 75%, validação do compose, build e push das imagens no GHCR |
+| Qualidade | Clean Architecture por serviço; testes unitários, HTTP, integração com ffmpeg e com PostgreSQL/Redis reais (Testcontainers); cobertura ≥ 75% (mesmas exclusões do Sonar); quality gate do SonarCloud |
+| CI/CD | GitHub Actions: gofmt, vet, govulncheck, testes com `-race`, SonarCloud, validação dos compose, scan Trivy e build/push multi-arch das imagens no GHCR (seção 12) |
 | Monitoramento | Prometheus + Grafana com dashboard provisionado (filas, throughput, latência, erros) |
 
 ## 2. Visão de contêineres (C4 — nível 2)
@@ -230,7 +230,41 @@ Os scripts estão em [`db/init`](../db/init) e rodam automaticamente na primeira
 - **Dashboard** (Grafana, provisionado): fila aguardando/retry/DLQ, workers ativos, throughput, p50/p95 de processamento, latência HTTP e erros 5xx.
 - **Logs** estruturados em JSON (`slog`) com `service`, `video_id` e `attempt`.
 
-## 12. Decisões (ADRs resumidos)
+## 12. CI/CD
+
+```mermaid
+flowchart LR
+    trigger([PR / push develop<br/>push main / tag v*])
+    subgraph gates[Quality gates]
+        lint[Lint e testes<br/>gofmt · go vet · govulncheck<br/>go test -race + Testcontainers<br/>cobertura ≥ 75%]
+        sonar[SonarCloud<br/>quality gate]
+        compose[Validar docker-compose<br/>dev + prod]
+    end
+    img[Imagem por serviço ×4<br/>build + Trivy<br/>CRITICAL com fix bloqueia]
+    trigger --> lint & sonar & compose
+    lint & sonar & compose --> img
+    img -->|PR / develop| stop([só valida, sem publicar])
+    img -->|push main| latest[GHCR: latest, sha-commit<br/>multi-arch amd64/arm64]
+    img -->|tag vX.Y.Z| rel[GHCR: X.Y.Z, X.Y<br/>multi-arch amd64/arm64]
+```
+
+**Quality gates** (todos são checks obrigatórios nas branches protegidas): `Lint e testes`, `SonarCloud`, `Validar docker-compose` e `Imagem <serviço>` para os quatro serviços. Os testes de integração usam Testcontainers com os mesmos scripts de `db/init` do Compose, então o schema testado é o que sobe em produção.
+
+**Fluxo de branches.** `develop` integra as features (PRs com squash, 1 aprovação, aprovações descartadas a cada novo push); `main` recebe apenas PRs de release vindos da `develop`. A tag `vX.Y.Z` na `main` gera as imagens versionadas: `v0.1.0` é a primeira release e `v1.0.0` a entrega final.
+
+**Registry: GHCR em vez do ECR** usado na fase anterior. O GitHub Container Registry autentica com o `GITHUB_TOKEN` do próprio workflow (nenhuma credencial externa para gerenciar), as imagens ficam públicas para os avaliadores baixarem sem login e o `docker-compose.prod.yml` sobe o ambiente direto delas. Migrar para o ECR muda apenas o passo de login e o prefixo das imagens.
+
+**Exclusões de cobertura** (SonarCloud e gate de 75%): a cobertura mede todo o código Go (domínio, casos de uso, handlers, consumidores, repositórios, cache, worker e JWT). Ficam de fora apenas:
+
+| Caminho | Motivo |
+|---|---|
+| `cmd/**` | Composition roots: só montam dependências e ciclo de vida, sem regra de negócio |
+| `pkg/logger`, `pkg/config` | Configuração trivial de `slog` e leitura de variáveis de ambiente |
+| `pkg/storage`, `pkg/postgres`, `pkg/messaging/rabbitmq.go` | Clientes finos sobre MinIO, pgxpool e RabbitMQ; validados ponta a ponta no Compose |
+| `internal/testinfra` | Infraestrutura de teste (Testcontainers), não é código de produção |
+| `web/` | Front-end estático de demonstração |
+
+## 13. Decisões (ADRs resumidos)
 
 | # | Decisão | Motivo | Alternativas |
 |---|---|---|---|
@@ -242,3 +276,7 @@ Os scripts estão em [`db/init`](../db/init) e rodam automaticamente na primeira
 | 6 | **JWT stateless** | Qualquer réplica valida o token sem chamar o auth-service | Sessão em Redis, OAuth2/Keycloak (evolução) |
 | 7 | **Reconexão automática** com o broker (`messaging.RunWithReconnect`, backoff até 30s) | A API HTTP não depende do RabbitMQ: com o broker fora, uploads continuam aceitos e os eventos aguardam no outbox | Crash-only (reiniciar o contêiner), que deixaria a API fora do ar junto com o broker |
 | 8 | **Docker Compose** | Sobe todo o ambiente com um comando para a demonstração | Kubernetes (os manifests seriam a evolução natural) |
+| 9 | **GitHub Container Registry** (imagens públicas, multi-arch) | Sem credenciais externas (`GITHUB_TOKEN`), pull público para os avaliadores, integrado ao repositório | Amazon ECR (fase anterior; exige credenciais AWS e pull autenticado), Docker Hub |
+| 10 | **Quality gate do SonarCloud** como check obrigatório | Barra bugs, vulnerabilidades, duplicação e queda de cobertura no código novo antes do merge | Apenas o gate de cobertura do `go test`, SonarQube self-hosted |
+| 11 | **Testes de integração com Testcontainers** (PostgreSQL com `db/init` real, Redis) | Testa SQL, constraints e cache contra as versões reais, no CI e localmente, sem ambiente compartilhado | Mocks de banco (não pegam erro de SQL), banco de teste fixo |
+| 12 | **Fluxo `develop` → `main`** com squash e branches protegidas | Histórico linear, `main` sempre entregável, release explícita por PR + tag `vX.Y.Z` | Trunk-based só com `main`, GitFlow completo (release/hotfix branches) |
