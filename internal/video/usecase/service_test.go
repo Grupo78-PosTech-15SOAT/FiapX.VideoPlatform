@@ -255,6 +255,19 @@ func TestDownloadRequiresDoneStatus(t *testing.T) {
 	}
 }
 
+func TestDownloadFailedVideoReturnsProcessingFailed(t *testing.T) {
+	f := newFixture(1024)
+	_, _ = f.svc.Upload(context.Background(), user, "a.mp4", strings.NewReader("x"))
+	v := f.repo.videos["vid-1"]
+	v.Status, v.ErrorMessage = domain.StatusFailed, "ffmpeg falhou"
+	f.repo.videos["vid-1"] = v
+
+	_, _, err := f.svc.Download(context.Background(), user.UserID, "vid-1")
+	if !errors.Is(err, domain.ErrProcessingFailed) || errors.Is(err, domain.ErrNotReady) {
+		t.Fatalf("esperava ErrProcessingFailed, veio %v", err)
+	}
+}
+
 func TestApplyStatus(t *testing.T) {
 	f := newFixture(1024)
 	_, _ = f.svc.Upload(context.Background(), user, "a.mp4", strings.NewReader("x"))
