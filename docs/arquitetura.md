@@ -6,15 +6,15 @@ O protótipo apresentado aos investidores (`projeto-fiapx/main.go`) é um monól
 
 | Requisito | Como foi atendido |
 |---|---|
-| Processar vários vídeos ao mesmo tempo | Workers stateless consumindo uma fila, com concorrência interna (`WORKER_CONCURRENCY`) e réplicas (`--scale processor-worker=N`) |
+| Processar vários vídeos ao mesmo tempo | Upload de vários arquivos por requisição; workers stateless consumindo uma fila, com concorrência interna (`WORKER_CONCURRENCY`) e réplicas (`--scale processor-worker=N` no Compose, **KEDA** escalando pelo tamanho da fila no Kubernetes) |
 | Não perder requisições em picos | Upload responde `202` após gravar no storage + **Transactional Outbox** no Postgres; filas e mensagens **duráveis**; **publisher confirms**; **ack manual** só após o resultado publicado; retry com atraso; DLQ |
 | Proteção por usuário e senha | `auth-service` com senha em **bcrypt** e **JWT** (HS256) validado pelo `video-service`; rate limit no gateway para `/api/auth` |
 | Listagem de status por usuário | `GET /api/videos` filtrado pelo `sub` do token, com cache Redis |
 | Notificação em caso de erro | `notification-service` consome `video.failed` e envia e-mail (Mailpit em dev); sucesso também é notificado (configurável) |
 | Persistência | PostgreSQL (database-per-service) + MinIO (S3) para os arquivos |
-| Escalabilidade | Serviços stateless, storage externo, competing consumers, relay com `SKIP LOCKED` (suporta réplicas) |
+| Escalabilidade | Serviços stateless, storage externo, competing consumers, relay com `SKIP LOCKED` (suporta réplicas); no Kubernetes (Helm), **HPA** por CPU nas APIs e **KEDA** pela fila `video.process` no worker |
 | Qualidade | Clean Architecture por serviço; testes unitários, HTTP, integração com ffmpeg e com PostgreSQL/Redis reais (Testcontainers); cobertura ≥ 75% (mesmas exclusões do Sonar); quality gate do SonarCloud |
-| CI/CD | GitHub Actions: gofmt, vet, govulncheck, testes com `-race`, SonarCloud, validação dos compose, scan Trivy e build/push multi-arch das imagens no GHCR (seção 12) |
+| CI/CD | GitHub Actions: gofmt, vet, govulncheck, testes com `-race`, SonarCloud, validação dos compose, deploy em kind com Helm + teste ponta a ponta, scan Trivy e build/push multi-arch das imagens no GHCR (seção 12) |
 | Monitoramento | Prometheus + Grafana com dashboard provisionado (filas, throughput, latência, erros) |
 
 ## 2. Visão de contêineres (C4 — nível 2)
@@ -246,7 +246,7 @@ flowchart LR
 - Todo acesso a vídeos é filtrado pelo dono: um vídeo de outro usuário responde `404`, sem revelar que existe.
 - O download não expõe o bucket. O `video-service` faz streaming do objeto depois de checar o dono.
 - Limite de tamanho de upload (`MAX_UPLOAD_MB`), validação de extensão e rate limit no login.
-- Contêineres não-root (distroless/alpine), credenciais via variáveis de ambiente (`.env`).
+- Contêineres não-root (distroless/alpine), credenciais via variáveis de ambiente (`.env` no Compose; `Secret` gerado pelo chart a partir de `secrets.*` no Kubernetes). Postgres e RabbitMQ só são publicados em `127.0.0.1` no Compose.
 - O HTML dos e-mails escapa os dados do usuário (sem injeção de HTML).
 
 ## 11. Observabilidade
@@ -271,7 +271,7 @@ flowchart LR
     lint & sonar & compose & k8s --> img
     img -->|PR / develop| stop([só valida, sem publicar])
     img -->|push main| latest[GHCR: latest, sha-commit<br/>multi-arch amd64/arm64]
-    img -->|tag vX.Y.Z| rel[GHCR: X.Y.Z, X.Y<br/>multi-arch amd64/arm64]
+    img -->|tag vX.Y.Z| rel[GHCR: X.Y.Z, X.Y, sha-commit<br/>multi-arch amd64/arm64]
 ```
 
 **Quality gates**: `Lint e testes`, `SonarCloud`, `Validar docker-compose` e `Imagem <serviço>` para os quatro serviços são checks obrigatórios nas branches protegidas. O job `Kubernetes (Helm + kind)` precisa passar para as imagens serem construídas. Os testes de integração usam Testcontainers com os mesmos scripts de `db/init` do Compose, então o schema testado é o que sobe em produção.

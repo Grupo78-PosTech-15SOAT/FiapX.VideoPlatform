@@ -181,7 +181,7 @@ O que é publicado em cada evento:
 |---|---|---|
 | PR ou push na `develop` | Não (só testes, build e scan) | — |
 | Push na `main` | Sim | `latest`, `sha-<commit curto>` |
-| Tag `vX.Y.Z` | Sim | `X.Y.Z`, `X.Y` |
+| Tag `vX.Y.Z` | Sim | `X.Y.Z`, `X.Y`, `sha-<commit curto>` |
 
 As imagens são públicas no GitHub Container Registry:
 
