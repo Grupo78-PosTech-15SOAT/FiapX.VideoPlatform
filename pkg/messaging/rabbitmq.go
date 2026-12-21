@@ -90,6 +90,13 @@ func DeclareTopology(conn *amqp.Connection) error {
 			"x-dead-letter-exchange":    ExchangeEvents,
 			"x-dead-letter-routing-key": RKVideoUploaded,
 		}, nil},
+		// Retry de notificações: volta pelo exchange padrão direto para notification.events, sem
+		// reentregar o evento (video.done/video.failed) também em video.status.
+		{QueueNotificationRetry, amqp.Table{
+			"x-message-ttl":             int64(RetryDelay / time.Millisecond),
+			"x-dead-letter-exchange":    "",
+			"x-dead-letter-routing-key": QueueNotification,
+		}, nil},
 	}
 	for _, q := range queues {
 		if _, err := ch.QueueDeclare(q.name, true, false, false, false, q.args); err != nil {

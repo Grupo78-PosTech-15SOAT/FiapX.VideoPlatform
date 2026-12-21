@@ -125,7 +125,7 @@ sequenceDiagram
 4. **Filas e mensagens duráveis.** Sobrevivem a reinício do RabbitMQ (volume persistente).
 5. **Ack manual e prefetch.** O worker só confirma a mensagem depois de publicar o resultado. Se o worker cair no meio, a mensagem volta para a fila e outro worker processa (at-least-once). O processamento é idempotente (o mesmo `zip_key` é sobrescrito).
 6. **Retry com atraso.** Falhas transitórias (storage, rede) são republicadas em `video.process.retry` (TTL 15s → volta para `video.process`), até 3 tentativas. Falhas permanentes (vídeo corrompido) não são retentadas.
-7. **DLQ.** Mensagens malformadas vão para `video.dlq` para análise, sem travar a fila.
+7. **DLQ.** Mensagens malformadas ou inválidas (ex.: status desconhecido) vão para `video.dlq` para análise, sem travar a fila. Falhas de envio de e-mail são republicadas em `notification.events.retry` (TTL 15s → volta só para `notification.events`) até 5 tentativas (`NOTIFY_MAX_ATTEMPTS`) e depois vão para a DLQ. Falhas transitórias ao gravar status (Postgres fora) voltam para `video.status` sem limite, para nenhum status se perder durante a indisponibilidade.
 8. **Idempotência do status.** O `UPDATE` só altera vídeos que não estejam em estado final, então eventos duplicados ou fora de ordem não regridem o status.
 9. **Back-pressure natural.** Em picos, a fila cresce e os workers consomem no ritmo deles. A profundidade da fila aparece no Grafana e é o sinal que o KEDA usa para escalar os workers no Kubernetes (seção 9).
 
@@ -139,6 +139,7 @@ flowchart LR
     ex -- "video.processing<br/>video.done<br/>video.failed" --> q2[video.status]
     ex -- "video.done<br/>video.failed" --> q3[notification.events]
     retry[video.process.retry<br/>TTL 15s] -- dead-letter<br/>video.uploaded --> ex
+    nretry[notification.events.retry<br/>TTL 15s] -- dead-letter<br/>exchange padrão --> q3
     q1 & q2 & q3 -- nack sem requeue --> dlx --> dlq[video.dlq]
 ```
 

@@ -31,34 +31,73 @@ func (f fakeHandler) Handle(context.Context, messaging.VideoStatusChanged) (bool
 	return f.sent, f.err
 }
 
-func deliver(t *testing.T, h EventHandler, body []byte) *fakeAck {
+type fakePub struct {
+	calls                int
+	exchange, routingKey string
+	headers              amqp.Table
+	err                  error
+}
+
+func (p *fakePub) Publish(_ context.Context, exchange, routingKey string, _ []byte, headers amqp.Table) error {
+	p.calls++
+	p.exchange, p.routingKey, p.headers = exchange, routingKey, headers
+	return p.err
+}
+
+const maxAttempts = 5
+
+func deliver(t *testing.T, h EventHandler, pub *fakePub, body []byte, headers amqp.Table) *fakeAck {
 	t.Helper()
 	ack := &fakeAck{}
-	New(h, slog.New(slog.NewTextHandler(io.Discard, nil))).Handle(amqp.Delivery{Acknowledger: ack, Body: body})
+	New(h, pub, maxAttempts, slog.New(slog.NewTextHandler(io.Discard, nil))).
+		Handle(amqp.Delivery{Acknowledger: ack, Body: body, Headers: headers})
 	return ack
 }
 
 var event, _ = json.Marshal(messaging.VideoStatusChanged{VideoID: "v1", Status: messaging.StatusFailed})
 
+var errSMTP = errors.New("smtp fora")
+
 func TestAcksWhenNotificationSentOrNotNeeded(t *testing.T) {
 	for _, sent := range []bool{true, false} {
-		if ack := deliver(t, fakeHandler{sent: sent}, event); !ack.acked {
-			t.Fatalf("sent=%v: esperava ack", sent)
+		pub := &fakePub{}
+		if ack := deliver(t, fakeHandler{sent: sent}, pub, event, nil); !ack.acked || pub.calls != 0 {
+			t.Fatalf("sent=%v: esperava ack sem retry", sent)
 		}
 	}
 }
 
 func TestMalformedEventGoesToDLQ(t *testing.T) {
-	if ack := deliver(t, fakeHandler{}, []byte("x")); !ack.nacked || ack.requeue {
+	if ack := deliver(t, fakeHandler{}, &fakePub{}, []byte("x"), nil); !ack.nacked || ack.requeue {
 		t.Fatal("evento malformado deve ir para a DLQ")
 	}
 }
 
-func TestSendFailureIsRequeued(t *testing.T) {
-	if testing.Short() {
-		t.Skip("aguarda a pausa de 5s antes do requeue")
+func TestSendFailureSchedulesRetryWithIncrementedAttempt(t *testing.T) {
+	pub := &fakePub{}
+	ack := deliver(t, fakeHandler{err: errSMTP}, pub, event, amqp.Table{messaging.HeaderAttempt: int32(2)})
+	if pub.exchange != "" || pub.routingKey != messaging.QueueNotificationRetry {
+		t.Fatalf("retry deveria ir para %s: %q/%q", messaging.QueueNotificationRetry, pub.exchange, pub.routingKey)
 	}
-	if ack := deliver(t, fakeHandler{err: errors.New("smtp fora")}, event); !ack.nacked || !ack.requeue {
-		t.Fatal("falha no envio deve devolver o evento à fila (não pode ser perdido)")
+	if got := messaging.AttemptFromHeaders(pub.headers); got != 3 {
+		t.Fatalf("x-attempt esperado 3, obtido %d", got)
+	}
+	if !ack.acked || ack.nacked {
+		t.Fatal("a original deve ser confirmada após o retry ser publicado")
+	}
+}
+
+func TestSendFailureGoesToDLQAfterMaxAttempts(t *testing.T) {
+	pub := &fakePub{}
+	ack := deliver(t, fakeHandler{err: errSMTP}, pub, event, amqp.Table{messaging.HeaderAttempt: int32(maxAttempts - 1)})
+	if pub.calls != 0 || !ack.nacked || ack.requeue {
+		t.Fatal("esgotadas as tentativas, o evento deve ir para a DLQ sem novo retry")
+	}
+}
+
+func TestRetryPublishFailureRequeuesOriginal(t *testing.T) {
+	pub := &fakePub{err: errors.New("broker fora")}
+	if ack := deliver(t, fakeHandler{err: errSMTP}, pub, event, nil); ack.acked || !ack.nacked || !ack.requeue {
+		t.Fatal("sem confirmar o retry, a original deve voltar à fila (não pode ser perdida)")
 	}
 }
