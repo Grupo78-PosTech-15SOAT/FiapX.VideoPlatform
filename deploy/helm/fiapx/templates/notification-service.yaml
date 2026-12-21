@@ -1,0 +1,44 @@
+{{- $ctx := dict "name" "notification-service" "root" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notification-service
+  labels:
+    {{- include "fiapx.labels" $ctx | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "fiapx.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fiapx.labels" $ctx | nindent 8 }}
+      annotations:
+        prometheus.io/scrape: "true"
+        checksum/secret: {{ toJson .Values.secrets | sha256sum }}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: notification-service
+          image: {{ include "fiapx.image" $ctx }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- include "fiapx.containerSecurity" . | nindent 10 }}
+          ports:
+            - { name: http, containerPort: 9100 }
+          env:
+            - { name: LOG_LEVEL, value: {{ .Values.logLevel | quote }} }
+            {{- include "fiapx.rabbitmqEnv" . | nindent 12 }}
+            - { name: SMTP_ADDR, value: "mailpit:1025" }
+            - { name: APP_URL, value: {{ .Values.appUrl | quote }} }
+            - { name: NOTIFY_ON_SUCCESS, value: {{ .Values.notificationService.notifyOnSuccess | quote }} }
+          {{- include "fiapx.probes" . | nindent 10 }}
+          resources:
+            {{- toYaml .Values.notificationService.resources | nindent 12 }}

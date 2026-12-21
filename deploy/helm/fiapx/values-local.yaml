@@ -1,0 +1,9 @@
+# Cluster kind: as portas NodePort são publicadas no host por deploy/k8s/kind-config.yaml.
+gateway:
+  service: { type: NodePort, nodePort: 30080 }
+grafana:
+  service: { type: NodePort, nodePort: 30300 }
+mailpit:
+  service: { type: NodePort, nodePort: 30825 }
+rabbitmq:
+  service: { type: NodePort, nodePort: 31672 }

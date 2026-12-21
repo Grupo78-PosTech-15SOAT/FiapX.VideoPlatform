@@ -1,0 +1,83 @@
+# Valores padrão. Para o cluster local (kind), veja também values-local.yaml.
+
+image:
+  # Imagem final: <registry>/fiapx-<serviço>:<tag>
+  registry: ghcr.io/grupo78-postech-15soat
+  tag: latest
+  pullPolicy: IfNotPresent
+
+# Hash dos ConfigMaps criados a partir do repositório (scripts/k8s.ps1). Quando muda, reinicia os pods que os usam.
+configChecksum: ""
+
+# Credenciais de DEMONSTRAÇÃO, iguais às do docker-compose. Troque em qualquer ambiente real.
+# As senhas de authDatabaseUrl e videoDatabaseUrl precisam bater com db/init/01-databases.sql.
+secrets:
+  jwtSecret: dev-secret-change-me-please-32chars
+  postgresPassword: postgres
+  authDatabaseUrl: postgres://auth_user:auth_pass@postgres:5432/auth_db?sslmode=disable
+  videoDatabaseUrl: postgres://video_user:video_pass@postgres:5432/video_db?sslmode=disable
+  rabbitmqUser: fiapx
+  rabbitmqPassword: fiapx
+  minioUser: fiapx
+  minioPassword: fiapx-secret
+  grafanaPassword: admin
+
+logLevel: info
+# Endereço público da aplicação, usado nos links dos e-mails.
+appUrl: http://localhost:8080
+
+authService:
+  resources:
+    requests: { cpu: 100m, memory: 32Mi }
+    limits: { memory: 128Mi }
+  hpa: { minReplicas: 2, maxReplicas: 5, cpu: 70 }
+
+videoService:
+  maxUploadMb: 1024
+  # Cada upload em andamento usa um buffer de 16 MiB.
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { memory: 768Mi }
+  hpa: { minReplicas: 2, maxReplicas: 5, cpu: 70 }
+
+processorWorker:
+  concurrency: 2
+  maxAttempts: 3
+  frameFps: 1
+  # Usado somente com keda.enabled=false.
+  replicas: 2
+  # Tempo para concluir o vídeo em andamento antes de o pod ser encerrado (PROCESSING_TIMEOUT é 30 min).
+  terminationGracePeriodSeconds: 1860
+  resources:
+    requests: { cpu: 250m, memory: 256Mi }
+    limits: { cpu: "1", memory: 1Gi }
+
+notificationService:
+  notifyOnSuccess: true
+  resources:
+    requests: { cpu: 25m, memory: 32Mi }
+    limits: { memory: 128Mi }
+
+# Escala o worker pela fila video.process. Requer o operador KEDA instalado no cluster.
+keda:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 5
+  # Vídeos (aguardando + em processamento) por réplica. O ideal é acompanhar processorWorker.concurrency.
+  videosPerReplica: 2
+  scaleDownStabilizationSeconds: 60
+
+# Tipo dos serviços acessados de fora do cluster. Com NodePort, informe também nodePort.
+gateway:
+  service: { type: ClusterIP }
+grafana:
+  service: { type: ClusterIP }
+mailpit:
+  service: { type: ClusterIP }
+rabbitmq:
+  service: { type: ClusterIP }
+
+storage:
+  postgres: 2Gi
+  rabbitmq: 1Gi
+  minio: 10Gi
