@@ -43,6 +43,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		From:     config.String("SMTP_FROM", "FIAP X <no-reply@fiapx.local>"),
 		Username: config.String("SMTP_USERNAME", ""),
 		Password: config.String("SMTP_PASSWORD", ""),
+		// Em produção, ative para nunca enviar credenciais ou conteúdo em texto claro.
+		RequireTLS: config.Bool("SMTP_REQUIRE_TLS", false),
 	}
 	notifier := usecase.NewNotifier(mailer, config.String("APP_URL", "http://localhost:8080"), config.Bool("NOTIFY_ON_SUCCESS", true))
 	maxAttempts := config.Int("NOTIFY_MAX_ATTEMPTS", 5)

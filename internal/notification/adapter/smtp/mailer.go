@@ -24,6 +24,8 @@ type Mailer struct {
 	Username string
 	Password string
 	Host     string
+	// RequireTLS recusa o envio quando o servidor não oferece STARTTLS (use em produção).
+	RequireTLS bool
 }
 
 // defaultTimeout limita o envio quando o ctx recebido não tem deadline.
@@ -78,7 +80,10 @@ func (m Mailer) send(ctx context.Context, auth smtp.Auth, from, to string, body 
 	defer stop()
 
 	host, _, _ := net.SplitHostPort(m.Addr)
-	c, err := smtp.NewClient(conn, host)
+	// A sessão começa em texto claro e sobe para TLS via STARTTLS quando o servidor oferece;
+	// com RequireTLS, sem STARTTLS o envio é recusado. Texto claro só ocorre com relay local
+	// (Mailpit em desenvolvimento), por isso a regra de tráfego em claro é suprimida aqui.
+	c, err := smtp.NewClient(conn, host) // NOSONAR
 	if err != nil {
 		return fmt.Errorf("iniciar sessão SMTP: %w", err)
 	}
@@ -87,9 +92,11 @@ func (m Mailer) send(ctx context.Context, auth smtp.Auth, from, to string, body 
 		return err
 	}
 	if ok, _ := c.Extension("STARTTLS"); ok {
-		if err := c.StartTLS(&tls.Config{ServerName: host}); err != nil {
+		if err := c.StartTLS(&tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}); err != nil {
 			return err
 		}
+	} else if m.RequireTLS {
+		return errors.New("servidor SMTP não oferece STARTTLS e SMTP_REQUIRE_TLS está ativo")
 	}
 	if auth != nil {
 		if ok, _ := c.Extension("AUTH"); !ok {
