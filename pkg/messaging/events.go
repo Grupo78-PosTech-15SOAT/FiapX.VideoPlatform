@@ -19,6 +19,9 @@ const (
 	QueueNotification = "notification.events" // notification-service: sucesso/erro
 	QueueDLQ          = "video.dlq"           // mensagens inválidas para análise manual
 
+	// QueueNotificationRetry espera RetryDelay e devolve a mensagem somente para QueueNotification.
+	QueueNotificationRetry = "notification.events.retry"
+
 	// RetryDelay é o tempo que uma mensagem aguarda na fila de retry antes de ser reprocessada.
 	RetryDelay = 15 * time.Second
 

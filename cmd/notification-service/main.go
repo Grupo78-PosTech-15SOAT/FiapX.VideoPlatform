@@ -45,7 +45,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		Password: config.String("SMTP_PASSWORD", ""),
 	}
 	notifier := usecase.NewNotifier(mailer, config.String("APP_URL", "http://localhost:8080"), config.Bool("NOTIFY_ON_SUCCESS", true))
-	c := consumer.New(notifier, log)
+	maxAttempts := config.Int("NOTIFY_MAX_ATTEMPTS", 5)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", httpx.Health)
@@ -58,6 +58,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 	g.Go(func() error {
 		return messaging.RunWithReconnect(gctx, config.String("RABBITMQ_URL", "amqp://fiapx:fiapx@localhost:5672/"), log,
 			func(ctx context.Context, conn *amqp.Connection) error {
+				pub, err := messaging.NewPublisher(conn)
+				if err != nil {
+					return err
+				}
+				defer pub.Close()
+				c := consumer.New(notifier, pub, maxAttempts, log)
 				return messaging.Consume(ctx, conn, messaging.QueueNotification, workers, c.Handle)
 			})
 	})
