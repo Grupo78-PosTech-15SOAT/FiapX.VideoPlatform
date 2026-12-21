@@ -42,8 +42,8 @@ spec:
             periodSeconds: 60
             timeoutSeconds: 20
           resources:
-            requests: { cpu: 100m, memory: 256Mi }
-            limits: { memory: 768Mi }
+            requests: { cpu: 100m, memory: 256Mi, ephemeral-storage: 50Mi }
+            limits: { memory: 768Mi, ephemeral-storage: 1Gi }
   volumeClaimTemplates:
     - metadata: { name: data }
       spec:

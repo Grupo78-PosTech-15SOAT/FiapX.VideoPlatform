@@ -40,8 +40,8 @@ spec:
             initialDelaySeconds: 20
             periodSeconds: 20
           resources:
-            requests: { cpu: 100m, memory: 256Mi }
-            limits: { memory: 1Gi }
+            requests: { cpu: 100m, memory: 256Mi, ephemeral-storage: 50Mi }
+            limits: { memory: 1Gi, ephemeral-storage: 1Gi }
   volumeClaimTemplates:
     - metadata: { name: data }
       spec:

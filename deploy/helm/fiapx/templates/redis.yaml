@@ -29,8 +29,8 @@ spec:
             periodSeconds: 5
             timeoutSeconds: 3
           resources:
-            requests: { cpu: 25m, memory: 32Mi }
-            limits: { memory: 192Mi }
+            requests: { cpu: 25m, memory: 32Mi, ephemeral-storage: 50Mi }
+            limits: { memory: 192Mi, ephemeral-storage: 1Gi }
 ---
 apiVersion: v1
 kind: Service

@@ -25,7 +25,7 @@ auth="Authorization: Bearer $token"
 
 echo "2. Sem token a API responde 401"
 code=$(curl -s -o /dev/null -w '%{http_code}' "$base/videos")
-[ "$code" = 401 ] || falhar "esperado 401, veio $code"
+[[ "$code" == 401 ]] || falhar "esperado 401, veio $code"
 
 echo "3. Upload de um vídeo válido e um inválido"
 curl -fsS -H "$auth" -F "video=@$tmp/ok.mp4" -F "video=@$tmp/invalido.mp4" "$base/videos" > "$tmp/upload.json"
@@ -33,14 +33,16 @@ ok=$(jq -er '.videos[] | select(.filename == "ok.mp4").id' "$tmp/upload.json")
 invalido=$(jq -er '.videos[] | select(.filename == "invalido.mp4").id' "$tmp/upload.json")
 
 aguardar() { # id status-esperado
-  local status=""
+  local id="$1" esperado="$2" status=""
   for _ in $(seq 60); do
-    status=$(curl -fsS -H "$auth" "$base/videos/$1" | jq -r .status)
-    [ "$status" = "$2" ] && return 0
-    case "$status" in DONE | FAILED) break ;; esac
-    sleep 2
+    status=$(curl -fsS -H "$auth" "$base/videos/$id" | jq -r .status)
+    [[ "$status" == "$esperado" ]] && return 0
+    case "$status" in
+      DONE | FAILED) break ;;
+      *) sleep 2 ;;
+    esac
   done
-  falhar "vídeo $1: esperado $2, veio $status"
+  falhar "vídeo $id: esperado $esperado, veio $status"
 }
 
 echo "4. Processamento"

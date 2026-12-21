@@ -130,9 +130,8 @@ jobs:
 
       - name: Validar chart (helm lint)
         run: |
-          helm lint deploy/helm/fiapx --strict
           helm lint deploy/helm/fiapx --strict -f deploy/helm/fiapx/values-local.yaml
-          helm template fiapx deploy/helm/fiapx --set keda.enabled=false > /dev/null
+          helm template fiapx deploy/helm/fiapx -f deploy/helm/fiapx/values-local.yaml --set keda.enabled=false > /dev/null
 
       - name: Instalar ffmpeg (gera o vídeo do teste)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg

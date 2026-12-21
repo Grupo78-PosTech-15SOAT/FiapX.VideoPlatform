@@ -88,7 +88,7 @@ kubectl -n fiapx get hpa,pods -w
 ./scripts/pico.ps1 -Video C:\videos\aula.mp4 -Quantidade 20   # em outro terminal
 ```
 
-As credenciais em `values.yaml` são de demonstração (as mesmas do Compose) e devem ser trocadas em um ambiente real.
+O chart não tem senhas padrão: as de demonstração (as mesmas do Compose) ficam em `values-local.yaml`. Em outro ambiente, informe `secrets.*` com valores próprios.
 
 ## API
 
