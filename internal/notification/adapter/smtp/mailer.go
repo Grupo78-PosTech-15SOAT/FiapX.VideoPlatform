@@ -4,8 +4,11 @@ package smtp
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"errors"
 	"fmt"
 	"mime"
+	"net"
 	"net/mail"
 	"net/smtp"
 	"strings"
@@ -23,8 +26,11 @@ type Mailer struct {
 	Host     string
 }
 
-// Send monta a mensagem MIME e envia.
-func (m Mailer) Send(_ context.Context, msg usecase.Message) error {
+// defaultTimeout limita o envio quando o ctx recebido não tem deadline.
+const defaultTimeout = 30 * time.Second
+
+// Send monta a mensagem MIME e envia, respeitando o deadline e o cancelamento de ctx.
+func (m Mailer) Send(ctx context.Context, msg usecase.Message) error {
 	if strings.ContainsAny(msg.To, "\r\n") {
 		return fmt.Errorf("destinatário inválido")
 	}
@@ -46,5 +52,68 @@ func (m Mailer) Send(_ context.Context, msg usecase.Message) error {
 	if m.Username != "" {
 		auth = smtp.PlainAuth("", m.Username, m.Password, m.Host)
 	}
-	return smtp.SendMail(m.Addr, auth, from.Address, []string{msg.To}, buf.Bytes())
+	return m.send(ctx, auth, from.Address, msg.To, buf.Bytes())
+}
+
+// send equivale a smtp.SendMail, mas com conexão ligada a ctx: sem isso, um servidor que aceita a
+// conexão e não responde prende o consumidor indefinidamente.
+func (m Mailer) send(ctx context.Context, auth smtp.Auth, from, to string, body []byte) error {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, defaultTimeout)
+		defer cancel()
+	}
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "tcp", m.Addr)
+	if err != nil {
+		return fmt.Errorf("conectar ao SMTP %s: %w", m.Addr, err)
+	}
+	defer conn.Close()
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
+		return err
+	}
+	// Cancelamento antecipado de ctx interrompe a leitura/escrita em andamento.
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
+	defer stop()
+
+	host, _, _ := net.SplitHostPort(m.Addr)
+	c, err := smtp.NewClient(conn, host)
+	if err != nil {
+		return fmt.Errorf("iniciar sessão SMTP: %w", err)
+	}
+	defer c.Close()
+	if err := c.Hello("localhost"); err != nil {
+		return err
+	}
+	if ok, _ := c.Extension("STARTTLS"); ok {
+		if err := c.StartTLS(&tls.Config{ServerName: host}); err != nil {
+			return err
+		}
+	}
+	if auth != nil {
+		if ok, _ := c.Extension("AUTH"); !ok {
+			return errors.New("servidor SMTP não suporta AUTH")
+		}
+		if err := c.Auth(auth); err != nil {
+			return err
+		}
+	}
+	if err := c.Mail(from); err != nil {
+		return err
+	}
+	if err := c.Rcpt(to); err != nil {
+		return err
+	}
+	w, err := c.Data()
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write(body); err != nil {
+		return err
+	}
+	if err := w.Close(); err != nil {
+		return err
+	}
+	return c.Quit()
 }

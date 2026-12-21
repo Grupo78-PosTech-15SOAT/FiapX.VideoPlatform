@@ -3,9 +3,11 @@ package smtp
 import (
 	"bufio"
 	"context"
+	"errors"
 	"net"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Grupo78-PosTech-15SOAT/FiapX.VideoPlatform/internal/notification/usecase"
 )
@@ -84,5 +86,34 @@ func TestSendRejectsHeaderInjection(t *testing.T) {
 	m := Mailer{Addr: "127.0.0.1:1", From: "a@b.com"}
 	if err := m.Send(context.Background(), usecase.Message{To: "a@b.com\r\nBcc: x@y.com"}); err == nil {
 		t.Fatal("esperava erro para destinatário com quebra de linha")
+	}
+}
+
+func TestSendTimesOutWhenServerNeverResponds(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		// Aceita a conexão e não envia nem o banner 220.
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		time.Sleep(5 * time.Second)
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err = Mailer{Addr: ln.Addr().String(), From: "a@b.com"}.Send(ctx, usecase.Message{To: "c@d.com"})
+	var ne net.Error
+	if !errors.As(err, &ne) || !ne.Timeout() {
+		t.Fatalf("esperava erro de timeout, obtido %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("envio deveria respeitar o deadline do ctx; levou %s", elapsed)
 	}
 }
