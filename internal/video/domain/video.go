@@ -55,6 +55,8 @@ var (
 	ErrUnsupportedFormat = errors.New("formato não suportado; use mp4, avi, mov, mkv, wmv, flv ou webm")
 	ErrEmptyFile         = errors.New("arquivo vazio")
 	ErrFileTooLarge      = errors.New("arquivo excede o tamanho máximo permitido")
+	// ErrInvalidStatusEvent indica um evento de status que nunca poderá ser aplicado (mensagem venenosa).
+	ErrInvalidStatusEvent = errors.New("evento de status inválido")
 )
 
 var contentTypes = map[string]string{

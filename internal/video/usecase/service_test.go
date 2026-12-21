@@ -276,7 +276,7 @@ func TestApplyStatus(t *testing.T) {
 		t.Fatal("evento fora de ordem não deveria alterar status final")
 	}
 
-	if err := f.svc.ApplyStatus(context.Background(), messaging.VideoStatusChanged{VideoID: "vid-1", Status: "XYZ"}); err == nil {
-		t.Fatal("status desconhecido deveria ser rejeitado")
+	if err := f.svc.ApplyStatus(context.Background(), messaging.VideoStatusChanged{VideoID: "vid-1", Status: "XYZ"}); !errors.Is(err, domain.ErrInvalidStatusEvent) {
+		t.Fatalf("status desconhecido deveria ser rejeitado com ErrInvalidStatusEvent: %v", err)
 	}
 }

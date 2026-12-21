@@ -140,7 +140,7 @@ func (s *Service) Download(ctx context.Context, userID, videoID string) (io.Read
 func (s *Service) ApplyStatus(ctx context.Context, evt messaging.VideoStatusChanged) error {
 	status := domain.Status(evt.Status)
 	if !status.Valid() || evt.VideoID == "" {
-		return fmt.Errorf("evento de status inválido: %+v", evt)
+		return fmt.Errorf("%w: %+v", domain.ErrInvalidStatusEvent, evt)
 	}
 	updated, err := s.repo.ApplyStatus(ctx, StatusUpdate{
 		VideoID: evt.VideoID, Status: status, FrameCount: evt.FrameCount,
