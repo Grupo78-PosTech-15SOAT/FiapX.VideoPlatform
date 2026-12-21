@@ -1,0 +1,206 @@
+name: fiapx
+
+# Configuração comum aos serviços Go.
+x-go-service: &go-service
+  restart: unless-stopped
+  build: &go-build
+    context: .
+    target: runtime
+  networks: [backend]
+
+x-common-env: &common-env
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  JWT_SECRET: ${JWT_SECRET:-dev-secret-change-me-please-32chars}
+  RABBITMQ_URL: amqp://${RABBITMQ_USER:-fiapx}:${RABBITMQ_PASS:-fiapx}@rabbitmq:5672/
+  MINIO_ENDPOINT: minio:9000
+  MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-fiapx}
+  MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-fiapx-secret}
+  MINIO_BUCKET: fiapx-videos
+
+services:
+  # ------------------------------------------------------------------ infraestrutura
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d video_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [backend]
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [backend]
+
+  rabbitmq:
+    image: rabbitmq:4.1-management-alpine
+    hostname: rabbitmq # o nome do nó define onde os dados ficam persistidos
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-fiapx}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-fiapx}
+    volumes:
+      - rabbitdata:/var/lib/rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672" # painel de administração
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+    networks: [backend]
+
+  minio:
+    # A MinIO deixou de publicar imagens no Docker Hub; a Chainguard mantém um build do mesmo binário.
+    image: cgr.dev/chainguard/minio:latest
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-fiapx}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-fiapx-secret}
+      MC_HOST_local: http://localhost:9000
+      MC_CONFIG_DIR: /tmp/.mc
+    volumes:
+      - miniodata:/data
+    ports:
+      - "9001:9001" # console
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [backend]
+
+  mailpit:
+    image: axllent/mailpit:v1.27
+    restart: unless-stopped
+    ports:
+      - "8025:8025" # caixa de entrada web
+    networks: [backend]
+
+  # ------------------------------------------------------------------ microsserviços
+  auth-service:
+    <<: *go-service
+    build:
+      <<: *go-build
+      args: { SERVICE: auth-service }
+    image: fiapx/auth-service:local
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://auth_user:auth_pass@postgres:5432/auth_db?sslmode=disable
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  video-service:
+    <<: *go-service
+    build:
+      <<: *go-build
+      args: { SERVICE: video-service }
+    image: fiapx/video-service:local
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://video_user:video_pass@postgres:5432/video_db?sslmode=disable
+      REDIS_ADDR: redis:6379
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-1024}
+      PUBLIC_BASE_PATH: /api
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      minio: { condition: service_healthy }
+
+  processor-worker:
+    <<: *go-service
+    build:
+      <<: *go-build
+      target: worker-runtime
+      args: { SERVICE: processor-worker }
+    image: fiapx/processor-worker:local
+    environment:
+      <<: *common-env
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      MAX_ATTEMPTS: 3
+      FRAME_FPS: ${FRAME_FPS:-1}
+    deploy:
+      replicas: ${WORKER_REPLICAS:-2} # escala horizontal: docker compose up -d --scale processor-worker=5
+      resources:
+        limits: { cpus: "1.0", memory: 1g }
+    stop_grace_period: 2m # termina o vídeo em andamento antes de parar
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+      minio: { condition: service_healthy }
+
+  notification-service:
+    <<: *go-service
+    build:
+      <<: *go-build
+      args: { SERVICE: notification-service }
+    image: fiapx/notification-service:local
+    environment:
+      <<: *common-env
+      SMTP_ADDR: mailpit:1025
+      APP_URL: http://localhost:8080
+      NOTIFY_ON_SUCCESS: "true"
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+      mailpit: { condition: service_started }
+
+  # ------------------------------------------------------------------ borda
+  gateway:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports: ["8080:80"]
+    volumes:
+      - ./deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./web:/usr/share/nginx/html:ro
+    depends_on: [auth-service, video-service]
+    networks: [backend]
+
+  # ------------------------------------------------------------------ observabilidade
+  prometheus:
+    image: prom/prometheus:v3.4.0
+    restart: unless-stopped
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports: ["9090:9090"]
+    networks: [backend]
+
+  grafana:
+    image: grafana/grafana:11.6.0
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/fiapx.json
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["3000:3000"]
+    depends_on: [prometheus]
+    networks: [backend]
+
+networks:
+  backend:
+
+volumes:
+  pgdata:
+  rabbitdata:
+  miniodata:
