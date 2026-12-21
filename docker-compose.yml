@@ -28,7 +28,7 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./db/init:/docker-entrypoint-initdb.d:ro
-    ports: ["5432:5432"]
+    ports: ["127.0.0.1:${POSTGRES_PORT:-5432}:5432"] # só no host local; os serviços usam a rede interna
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d video_db"]
       interval: 5s
@@ -57,7 +57,7 @@ services:
     volumes:
       - rabbitdata:/var/lib/rabbitmq
     ports:
-      - "5672:5672"
+      - "127.0.0.1:${RABBITMQ_PORT:-5672}:5672"
       - "15672:15672" # painel de administração
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]

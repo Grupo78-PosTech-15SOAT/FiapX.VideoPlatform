@@ -1,0 +1,19 @@
+# Cluster kind: as portas NodePort são publicadas no host por deploy/k8s/kind-config.yaml.
+gateway:
+  service: { type: NodePort, nodePort: 30080 }
+grafana:
+  service: { type: NodePort, nodePort: 30300 }
+mailpit:
+  service: { type: NodePort, nodePort: 30825 }
+rabbitmq:
+  service: { type: NodePort, nodePort: 31672 }
+
+# Credenciais de DEMONSTRAÇÃO, iguais às do docker-compose. Não use fora do cluster local.
+secrets:
+  jwtSecret: dev-secret-change-me-please-32chars
+  postgresPassword: postgres
+  authDatabasePassword: auth_pass
+  videoDatabasePassword: video_pass
+  rabbitmqPassword: fiapx
+  minioPassword: fiapx-secret
+  grafanaPassword: admin

@@ -1,0 +1,75 @@
+{{- $ctx := dict "name" "rabbitmq" "root" . }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rabbitmq
+  labels:
+    {{- include "fiapx.labels" $ctx | nindent 4 }}
+spec:
+  serviceName: rabbitmq
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "fiapx.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fiapx.labels" $ctx | nindent 8 }}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      containers:
+        - name: rabbitmq
+          image: rabbitmq:4.1-management-alpine
+          ports:
+            - { name: amqp, containerPort: 5672 }
+            - { name: http, containerPort: 15672 }
+            - { name: metrics, containerPort: 15692 }
+          env:
+            {{- include "fiapx.secretEnv" (dict "name" "RABBITMQ_DEFAULT_USER" "key" "rabbitmq-user") | nindent 12 }}
+            {{- include "fiapx.secretEnv" (dict "name" "RABBITMQ_DEFAULT_PASS" "key" "rabbitmq-password") | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/rabbitmq }
+          startupProbe:
+            tcpSocket: { port: amqp }
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            tcpSocket: { port: amqp }
+            periodSeconds: 5
+          livenessProbe:
+            exec: { command: [rabbitmq-diagnostics, -q, ping] }
+            periodSeconds: 60
+            timeoutSeconds: 20
+          resources:
+            requests: { cpu: 100m, memory: 256Mi, ephemeral-storage: 50Mi }
+            limits: { memory: 768Mi, ephemeral-storage: 1Gi }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: {{ .Values.storage.rabbitmq }} } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq
+  labels:
+    {{- include "fiapx.labels" $ctx | nindent 4 }}
+spec:
+  type: {{ .Values.rabbitmq.service.type }}
+  selector:
+    {{- include "fiapx.selector" $ctx | nindent 4 }}
+  ports:
+    - name: amqp
+      port: 5672
+      targetPort: amqp
+    - name: http
+      port: 15672
+      targetPort: http
+      {{- with .Values.rabbitmq.service.nodePort }}
+      nodePort: {{ . }}
+      {{- end }}
+    - name: metrics
+      port: 15692
+      targetPort: metrics

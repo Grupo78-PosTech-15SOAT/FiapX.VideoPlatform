@@ -121,10 +121,14 @@ func (s *Service) Get(ctx context.Context, userID, videoID string) (domain.Video
 }
 
 // Download abre o zip de frames de um vídeo já processado.
+// Devolve ErrProcessingFailed se o processamento falhou e ErrNotReady se ainda não terminou.
 func (s *Service) Download(ctx context.Context, userID, videoID string) (io.ReadCloser, domain.Video, error) {
 	v, err := s.Get(ctx, userID, videoID)
 	if err != nil {
 		return nil, domain.Video{}, err
+	}
+	if v.Status == domain.StatusFailed {
+		return nil, domain.Video{}, domain.ErrProcessingFailed
 	}
 	if v.Status != domain.StatusDone || v.ZipKey == "" {
 		return nil, domain.Video{}, domain.ErrNotReady
@@ -140,7 +144,7 @@ func (s *Service) Download(ctx context.Context, userID, videoID string) (io.Read
 func (s *Service) ApplyStatus(ctx context.Context, evt messaging.VideoStatusChanged) error {
 	status := domain.Status(evt.Status)
 	if !status.Valid() || evt.VideoID == "" {
-		return fmt.Errorf("evento de status inválido: %+v", evt)
+		return fmt.Errorf("%w: %+v", domain.ErrInvalidStatusEvent, evt)
 	}
 	updated, err := s.repo.ApplyStatus(ctx, StatusUpdate{
 		VideoID: evt.VideoID, Status: status, FrameCount: evt.FrameCount,

@@ -1,0 +1,11 @@
+# Cluster local com as mesmas portas do docker-compose.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: fiapx
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - { containerPort: 30080, hostPort: 8080, listenAddress: 127.0.0.1 }  # aplicação
+      - { containerPort: 30300, hostPort: 3000, listenAddress: 127.0.0.1 }  # Grafana
+      - { containerPort: 30825, hostPort: 8025, listenAddress: 127.0.0.1 }  # Mailpit
+      - { containerPort: 31672, hostPort: 15672, listenAddress: 127.0.0.1 } # RabbitMQ (gestão)

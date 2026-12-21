@@ -85,8 +85,10 @@ func TestRepositoryIntegration(t *testing.T) {
 		if other, _ := repo.ListByUser(ctx, uuid.NewString()); len(other) != 0 {
 			t.Fatal("outro usuário não deveria ver estes vídeos")
 		}
-		if _, err := repo.FindByID(ctx, uuid.NewString()); !errors.Is(err, domain.ErrNotFound) {
-			t.Fatalf("esperava ErrNotFound, veio %v", err)
+		for _, id := range []string{uuid.NewString(), "nao-e-uuid", "download", ""} {
+			if _, err := repo.FindByID(ctx, id); !errors.Is(err, domain.ErrNotFound) {
+				t.Fatalf("id %q: esperava ErrNotFound, veio %v", id, err)
+			}
 		}
 	})
 

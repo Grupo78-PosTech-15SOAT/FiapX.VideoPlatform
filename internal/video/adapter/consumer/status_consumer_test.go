@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"testing"
 
 	amqp "github.com/rabbitmq/amqp091-go"
 
+	"github.com/Grupo78-PosTech-15SOAT/FiapX.VideoPlatform/internal/video/domain"
 	"github.com/Grupo78-PosTech-15SOAT/FiapX.VideoPlatform/pkg/messaging"
 )
 
@@ -35,7 +37,9 @@ func (f *fakeApplier) ApplyStatus(_ context.Context, evt messaging.VideoStatusCh
 func handle(t *testing.T, applier *fakeApplier, body []byte) *fakeAck {
 	t.Helper()
 	ack := &fakeAck{}
-	NewStatusConsumer(applier, slog.New(slog.NewTextHandler(io.Discard, nil))).Handle(amqp.Delivery{Acknowledger: ack, Body: body})
+	c := NewStatusConsumer(applier, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	c.requeueDelay = 0
+	c.Handle(amqp.Delivery{Acknowledger: ack, Body: body})
 	return ack
 }
 
@@ -57,5 +61,13 @@ func TestStatusConsumerRequeuesOnTransientError(t *testing.T) {
 func TestStatusConsumerSendsMalformedToDLQ(t *testing.T) {
 	if ack := handle(t, &fakeApplier{}, []byte("{")); !ack.nacked || ack.requeue {
 		t.Fatal("mensagem malformada deve ir para a DLQ")
+	}
+}
+
+func TestStatusConsumerSendsInvalidEventToDLQ(t *testing.T) {
+	body, _ := json.Marshal(messaging.VideoStatusChanged{VideoID: "v1", Status: "XYZ"})
+	err := fmt.Errorf("%w: status XYZ", domain.ErrInvalidStatusEvent)
+	if ack := handle(t, &fakeApplier{err: err}, body); !ack.nacked || ack.requeue {
+		t.Fatal("evento de status inválido deve ir para a DLQ, não voltar à fila")
 	}
 }

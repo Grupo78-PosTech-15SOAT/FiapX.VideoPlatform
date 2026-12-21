@@ -1,0 +1,52 @@
+{{- $ctx := dict "name" "mailpit" "root" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mailpit
+  labels:
+    {{- include "fiapx.labels" $ctx | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "fiapx.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fiapx.labels" $ctx | nindent 8 }}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      containers:
+        - name: mailpit
+          image: axllent/mailpit:v1.27
+          ports:
+            - { name: smtp, containerPort: 1025 }
+            - { name: http, containerPort: 8025 }
+          readinessProbe:
+            tcpSocket: { port: smtp }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 10m, memory: 32Mi, ephemeral-storage: 50Mi }
+            limits: { memory: 128Mi, ephemeral-storage: 1Gi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mailpit
+  labels:
+    {{- include "fiapx.labels" $ctx | nindent 4 }}
+spec:
+  type: {{ .Values.mailpit.service.type }}
+  selector:
+    {{- include "fiapx.selector" $ctx | nindent 4 }}
+  ports:
+    - name: smtp
+      port: 1025
+      targetPort: smtp
+    - name: http
+      port: 8025
+      targetPort: http
+      {{- with .Values.mailpit.service.nodePort }}
+      nodePort: {{ . }}
+      {{- end }}

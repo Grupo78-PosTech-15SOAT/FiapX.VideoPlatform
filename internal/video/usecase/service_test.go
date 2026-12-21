@@ -255,6 +255,19 @@ func TestDownloadRequiresDoneStatus(t *testing.T) {
 	}
 }
 
+func TestDownloadFailedVideoReturnsProcessingFailed(t *testing.T) {
+	f := newFixture(1024)
+	_, _ = f.svc.Upload(context.Background(), user, "a.mp4", strings.NewReader("x"))
+	v := f.repo.videos["vid-1"]
+	v.Status, v.ErrorMessage = domain.StatusFailed, "ffmpeg falhou"
+	f.repo.videos["vid-1"] = v
+
+	_, _, err := f.svc.Download(context.Background(), user.UserID, "vid-1")
+	if !errors.Is(err, domain.ErrProcessingFailed) || errors.Is(err, domain.ErrNotReady) {
+		t.Fatalf("esperava ErrProcessingFailed, veio %v", err)
+	}
+}
+
 func TestApplyStatus(t *testing.T) {
 	f := newFixture(1024)
 	_, _ = f.svc.Upload(context.Background(), user, "a.mp4", strings.NewReader("x"))
@@ -276,7 +289,7 @@ func TestApplyStatus(t *testing.T) {
 		t.Fatal("evento fora de ordem não deveria alterar status final")
 	}
 
-	if err := f.svc.ApplyStatus(context.Background(), messaging.VideoStatusChanged{VideoID: "vid-1", Status: "XYZ"}); err == nil {
-		t.Fatal("status desconhecido deveria ser rejeitado")
+	if err := f.svc.ApplyStatus(context.Background(), messaging.VideoStatusChanged{VideoID: "vid-1", Status: "XYZ"}); !errors.Is(err, domain.ErrInvalidStatusEvent) {
+		t.Fatalf("status desconhecido deveria ser rejeitado com ErrInvalidStatusEvent: %v", err)
 	}
 }
