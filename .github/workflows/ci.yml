@@ -74,9 +74,12 @@ jobs:
           path: coverage.out
           if-no-files-found: error
 
+  # O plano do SonarCloud da organização só analisa a branch principal e pull requests:
+  # em push na develop a análise é pulada (o código já passou pelo Sonar no PR).
   sonar:
     name: SonarCloud
     needs: quality
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       # Histórico completo para o Sonar identificar código novo e autoria (blame).
@@ -160,6 +163,8 @@ jobs:
   images:
     name: Imagem ${{ matrix.service }}
     needs: [quality, sonar, compose, kubernetes]
+    # Roda mesmo com o Sonar pulado (push na develop), mas nunca se algum job anterior falhou.
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
