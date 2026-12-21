@@ -127,7 +127,7 @@ sequenceDiagram
 6. **Retry com atraso.** Falhas transitórias (storage, rede) são republicadas em `video.process.retry` (TTL 15s → volta para `video.process`), até 3 tentativas. Falhas permanentes (vídeo corrompido) não são retentadas.
 7. **DLQ.** Mensagens malformadas vão para `video.dlq` para análise, sem travar a fila.
 8. **Idempotência do status.** O `UPDATE` só altera vídeos que não estejam em estado final, então eventos duplicados ou fora de ordem não regridem o status.
-9. **Back-pressure natural.** Em picos, a fila cresce e os workers consomem no ritmo deles. A profundidade da fila aparece no Grafana e é o sinal para escalar (HPA/KEDA no Kubernetes).
+9. **Back-pressure natural.** Em picos, a fila cresce e os workers consomem no ritmo deles. A profundidade da fila aparece no Grafana e é o sinal que o KEDA usa para escalar os workers no Kubernetes (seção 9).
 
 ## 5. Topologia de mensageria
 
@@ -213,7 +213,32 @@ Os scripts estão em [`db/init`](../db/init) e rodam automaticamente na primeira
 | video-service | Stateless (o upload vai em streaming para o MinIO). O relay usa `FOR UPDATE SKIP LOCKED`, então várias réplicas não duplicam publicação. |
 | auth-service | Stateless (JWT). |
 | Leitura de status | Cache Redis por usuário (TTL 30s, invalidado a cada mudança de status). |
-| Kubernetes (evolução) | HPA por CPU no video/auth; **KEDA** escalando o worker pela profundidade da fila `video.process`. |
+| Kubernetes | HPA por CPU no video/auth (2 a 5 réplicas); **KEDA** escalando o worker de 1 a 5 réplicas pela fila `video.process`. |
+
+### Kubernetes
+
+O chart [`deploy/helm/fiapx`](../deploy/helm/fiapx) sobe os quatro serviços, a infraestrutura e a observabilidade. O script [`scripts/k8s.ps1`](../scripts/k8s.ps1) faz isso em um cluster local com kind.
+
+```mermaid
+flowchart LR
+    user([Navegador]) --> gw[gateway<br/>nginx]
+    gw --> auth[auth-service<br/>HPA 2..5]
+    gw --> video[video-service<br/>HPA 2..5]
+    auth --> pg[(PostgreSQL<br/>StatefulSet)]
+    video --> pg & redis[(Redis)] & minio[(MinIO<br/>StatefulSet)]
+    video <--> mq[[RabbitMQ<br/>StatefulSet]]
+    mq <--> worker[processor-worker<br/>1..5]
+    worker --> minio
+    mq --> notif[notification-service] --> mail[Mailpit]
+    keda{{KEDA}} -. tamanho de video.process .-> mq
+    keda -. escala .-> worker
+```
+
+- **Escala pela fila, não por CPU.** O KEDA mantém uma réplica para cada 2 vídeos (o mesmo valor de `WORKER_CONCURRENCY`). A contagem inclui os vídeos em processamento, para não reduzir réplicas enquanto elas trabalham.
+- **Reduzir réplicas não perde vídeo.** Ao receber o SIGTERM, o worker para de consumir e tem até 31 minutos para concluir o que está em andamento. Se for morto antes, a mensagem sem ack volta para a fila.
+- **Memória previsível no upload.** O envio ao MinIO usa partes de 16 MiB. Sem definir esse tamanho, o cliente aloca cerca de 537 MiB por upload de tamanho desconhecido.
+- **Sem cópias de configuração.** Os scripts de banco, o front-end e o dashboard viram ConfigMaps a partir dos mesmos arquivos usados pelo Compose.
+- **Limites desta versão.** PostgreSQL, RabbitMQ e MinIO rodam com uma réplica cada, com volume persistente mas sem alta disponibilidade. Em produção seriam serviços gerenciados (RDS, Amazon MQ, S3).
 
 ## 10. Segurança
 
@@ -239,16 +264,17 @@ flowchart LR
         lint[Lint e testes<br/>gofmt · go vet · govulncheck<br/>go test -race + Testcontainers<br/>cobertura ≥ 75%]
         sonar[SonarCloud<br/>quality gate]
         compose[Validar docker-compose<br/>dev + prod]
+        k8s[Kubernetes<br/>helm lint + kind + teste ponta a ponta]
     end
     img[Imagem por serviço ×4<br/>build + Trivy<br/>CRITICAL com fix bloqueia]
-    trigger --> lint & sonar & compose
-    lint & sonar & compose --> img
+    trigger --> lint & sonar & compose & k8s
+    lint & sonar & compose & k8s --> img
     img -->|PR / develop| stop([só valida, sem publicar])
     img -->|push main| latest[GHCR: latest, sha-commit<br/>multi-arch amd64/arm64]
     img -->|tag vX.Y.Z| rel[GHCR: X.Y.Z, X.Y<br/>multi-arch amd64/arm64]
 ```
 
-**Quality gates** (todos são checks obrigatórios nas branches protegidas): `Lint e testes`, `SonarCloud`, `Validar docker-compose` e `Imagem <serviço>` para os quatro serviços. Os testes de integração usam Testcontainers com os mesmos scripts de `db/init` do Compose, então o schema testado é o que sobe em produção.
+**Quality gates**: `Lint e testes`, `SonarCloud`, `Validar docker-compose` e `Imagem <serviço>` para os quatro serviços são checks obrigatórios nas branches protegidas. O job `Kubernetes (Helm + kind)` precisa passar para as imagens serem construídas. Os testes de integração usam Testcontainers com os mesmos scripts de `db/init` do Compose, então o schema testado é o que sobe em produção.
 
 **Fluxo de branches.** `develop` integra as features (PRs com squash, 1 aprovação, aprovações descartadas a cada novo push); `main` recebe apenas PRs de release vindos da `develop`. A tag `vX.Y.Z` na `main` gera as imagens versionadas: `v0.1.0` é a primeira release e `v1.0.0` a entrega final.
 
@@ -275,8 +301,9 @@ flowchart LR
 | 5 | **Database-per-service** | Autonomia e baixo acoplamento entre auth e vídeo | Banco único compartilhado |
 | 6 | **JWT stateless** | Qualquer réplica valida o token sem chamar o auth-service | Sessão em Redis, OAuth2/Keycloak (evolução) |
 | 7 | **Reconexão automática** com o broker (`messaging.RunWithReconnect`, backoff até 30s) | A API HTTP não depende do RabbitMQ: com o broker fora, uploads continuam aceitos e os eventos aguardam no outbox | Crash-only (reiniciar o contêiner), que deixaria a API fora do ar junto com o broker |
-| 8 | **Docker Compose** | Sobe todo o ambiente com um comando para a demonstração | Kubernetes (os manifests seriam a evolução natural) |
+| 8 | **Docker Compose** para desenvolvimento e **Kubernetes** (Helm) para escala | O Compose sobe tudo com um comando; o Kubernetes traz autoscaling e autorrecuperação | Só Compose (escala manual), manifests sem Helm |
 | 9 | **GitHub Container Registry** (imagens públicas, multi-arch) | Sem credenciais externas (`GITHUB_TOKEN`), pull público para os avaliadores, integrado ao repositório | Amazon ECR (fase anterior; exige credenciais AWS e pull autenticado), Docker Hub |
 | 10 | **Quality gate do SonarCloud** como check obrigatório | Barra bugs, vulnerabilidades, duplicação e queda de cobertura no código novo antes do merge | Apenas o gate de cobertura do `go test`, SonarQube self-hosted |
 | 11 | **Testes de integração com Testcontainers** (PostgreSQL com `db/init` real, Redis) | Testa SQL, constraints e cache contra as versões reais, no CI e localmente, sem ambiente compartilhado | Mocks de banco (não pegam erro de SQL), banco de teste fixo |
 | 12 | **Fluxo `develop` → `main`** com squash e branches protegidas | Histórico linear, `main` sempre entregável, release explícita por PR + tag `vX.Y.Z` | Trunk-based só com `main`, GitFlow completo (release/hotfix branches) |
+| 13 | **KEDA** para escalar os workers | A fila mostra o trabalho pendente antes de a CPU subir | HPA por CPU (reage tarde e não enxerga a fila) |
