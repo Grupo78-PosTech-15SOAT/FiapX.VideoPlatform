@@ -10,6 +10,26 @@ O usuário envia um ou mais vídeos e o sistema extrai os frames (1 por segundo)
 📐 **Documentação de arquitetura:** [docs/arquitetura.md](docs/arquitetura.md)
 🎬 **Roteiro do vídeo de apresentação:** [docs/roteiro-apresentacao.md](docs/roteiro-apresentacao.md)
 
+## Entrega
+
+| Item | Link |
+|---|---|
+| Repositório | https://github.com/Grupo78-PosTech-15SOAT/FiapX.VideoPlatform |
+| Vídeo de apresentação | _a definir_ |
+| Documentação de arquitetura | [docs/arquitetura.md](docs/arquitetura.md) |
+| Scripts de criação do banco | [db/init/](db/init/) |
+| Imagens publicadas (GHCR) | https://github.com/orgs/Grupo78-PosTech-15SOAT/packages |
+
+### Integrantes (Grupo 78)
+
+| Nome | GitHub |
+|---|---|
+| Enrico Gollner | [@EnricoGollner](https://github.com/EnricoGollner) |
+| José Henrique Martins Dotta | [@JoseMD12](https://github.com/JoseMD12) |
+| Julia Aparecida dos Santos Soares | [@JuliaSSoares](https://github.com/JuliaSSoares) |
+| Lucas de Sena Bastos | [@lucasdesena](https://github.com/lucasdesena) |
+| Mateus Lecchi | [@MateusLecchiDev](https://github.com/MateusLecchiDev) |
+
 ## Visão geral
 
 ```
