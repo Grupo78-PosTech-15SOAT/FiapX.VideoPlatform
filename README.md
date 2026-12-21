@@ -90,6 +90,22 @@ kubectl -n fiapx get hpa,pods -w
 
 O chart não tem senhas padrão: as de demonstração (as mesmas do Compose) ficam em `values-local.yaml`. Em outro ambiente, informe `secrets.*` com valores próprios.
 
+#### Instalando o chart sem o script
+
+O chart **depende de cinco ConfigMaps** criados fora dele, porque o Helm não lê arquivos fora da pasta do chart e os scripts do banco, o front-end e o dashboard são os mesmos usados pelo Compose. Num cluster existente (Kubernetes ≥ 1.30, com KEDA e metrics-server instalados):
+
+```bash
+kubectl create namespace fiapx
+kubectl -n fiapx create configmap fiapx-db-init             --from-file=db/init
+kubectl -n fiapx create configmap fiapx-web                 --from-file=web
+kubectl -n fiapx create configmap fiapx-grafana-datasources --from-file=deploy/grafana/provisioning/datasources
+kubectl -n fiapx create configmap fiapx-grafana-providers   --from-file=deploy/grafana/provisioning/dashboards
+kubectl -n fiapx create configmap fiapx-grafana-dashboards  --from-file=deploy/grafana/dashboards
+helm upgrade --install fiapx deploy/helm/fiapx -n fiapx -f deploy/helm/fiapx/values-local.yaml --set-string image.tag=0.1.0 --wait
+```
+
+Sem esses ConfigMaps os pods do Postgres, do gateway e do Grafana ficam presos em `ContainerCreating`. Para só renderizar os manifestos com um Helm antigo (que assume Kubernetes 1.29), passe a versão do cluster: `helm template fiapx deploy/helm/fiapx -f deploy/helm/fiapx/values-local.yaml --kube-version 1.30.0`.
+
 ## API
 
 Todas as rotas passam pelo gateway em `http://localhost:8080/api`. As rotas `/videos` exigem `Authorization: Bearer <token>`.
