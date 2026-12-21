@@ -1,0 +1,103 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Lint e testes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Instalar ffmpeg (testes de integração do extrator)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Formatação (gofmt)
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+
+      - name: Análise estática (go vet)
+        run: go vet ./...
+
+      - name: Testes com race detector e cobertura
+        run: go test ./... -race -coverprofile=coverage.out -covermode=atomic
+
+      # Quality gate: casos de uso, handlers HTTP e consumidores precisam de ao menos 75% de cobertura.
+      - name: Cobertura mínima do núcleo (75%)
+        run: |
+          go test $(go list ./... | grep -E '/usecase|/httpapi|/processor/adapter/(consumer|archive|ffmpeg)|/pkg/auth') -coverprofile=core.out > /dev/null
+          total=$(go tool cover -func=core.out | awk '/^total:/ {sub("%", "", $3); print $3}')
+          echo "Cobertura do núcleo: ${total}%"
+          awk -v t="$total" 'BEGIN { exit (t < 75) }'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.out
+
+  compose:
+    name: Validar docker-compose
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose config --quiet
+
+  images:
+    name: Build ${{ matrix.service }}
+    needs: [quality, compose]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - { service: auth-service, target: runtime }
+          - { service: video-service, target: runtime }
+          - { service: processor-worker, target: worker-runtime }
+          - { service: notification-service, target: runtime }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Login no GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Metadados da imagem
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/fiapx-${{ matrix.service }}
+          tags: |
+            type=sha
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      # Em PRs apenas compila; na main publica as imagens no GitHub Container Registry (CD).
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          build-args: SERVICE=${{ matrix.service }}
+          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
