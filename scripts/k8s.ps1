@@ -8,7 +8,7 @@
 
 .EXAMPLE
   ./scripts/k8s.ps1                  # usa as imagens publicadas no GHCR (latest)
-  ./scripts/k8s.ps1 -Tag 0.1.0       # usa uma release
+  ./scripts/k8s.ps1 -Tag 1.0.0       # usa uma release
   ./scripts/k8s.ps1 -Build           # constroi as imagens a partir do codigo local
   ./scripts/k8s.ps1 -Remover         # apaga o cluster
 #>
