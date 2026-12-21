@@ -1,0 +1,7 @@
+.env
+coverage.*
+core.out
+*.exe
+/bin/
+.idea/
+.vscode/
