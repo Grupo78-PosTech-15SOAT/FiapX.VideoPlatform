@@ -1,0 +1,63 @@
+{{- $ctx := dict "name" "postgres" "root" . }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  labels:
+    {{- include "fiapx.labels" $ctx | nindent 4 }}
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "fiapx.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fiapx.labels" $ctx | nindent 8 }}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          ports:
+            - { name: postgres, containerPort: 5432 }
+          env:
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+            {{- include "fiapx.secretEnv" (dict "name" "POSTGRES_PASSWORD" "key" "postgres-password") | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+            - { name: init, mountPath: /docker-entrypoint-initdb.d, readOnly: true }
+          # -h 127.0.0.1: durante a execução dos scripts o servidor só atende via socket, então o pod
+          # só fica pronto depois que os bancos e tabelas existem.
+          readinessProbe:
+            exec: { command: [pg_isready, -h, 127.0.0.1, -U, postgres, -d, video_db] }
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources:
+            requests: { cpu: 100m, memory: 128Mi, ephemeral-storage: 50Mi }
+            limits: { memory: 512Mi, ephemeral-storage: 1Gi }
+      volumes:
+        # Criado por scripts/k8s.ps1 a partir de db/init (mesmos scripts do Compose e dos testes).
+        - name: init
+          configMap: { name: fiapx-db-init }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: {{ .Values.storage.postgres }} } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  labels:
+    {{- include "fiapx.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "fiapx.selector" $ctx | nindent 4 }}
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres

@@ -12,6 +12,10 @@ import (
 	"github.com/minio/minio-go/v7/pkg/credentials"
 )
 
+// uploadPartSize limita o buffer de cada upload em streaming. Sem ele, o minio-go aloca ~537 MiB por
+// upload de tamanho desconhecido. Com 16 MiB e até 10.000 partes, o limite é de ~156 GiB por arquivo.
+const uploadPartSize = 16 << 20
+
 // Config são os parâmetros de conexão com o MinIO/S3.
 type Config struct {
 	Endpoint  string
@@ -67,7 +71,7 @@ func (s *MinIO) ensureBucket(ctx context.Context) error {
 
 // Put grava o conteúdo em streaming (tamanho desconhecido) e devolve o total de bytes gravados.
 func (s *MinIO) Put(ctx context.Context, key string, r io.Reader, contentType string) (int64, error) {
-	info, err := s.client.PutObject(ctx, s.bucket, key, r, -1, minio.PutObjectOptions{ContentType: contentType})
+	info, err := s.client.PutObject(ctx, s.bucket, key, r, -1, minio.PutObjectOptions{ContentType: contentType, PartSize: uploadPartSize})
 	if err != nil {
 		return 0, fmt.Errorf("gravar %s: %w", key, err)
 	}

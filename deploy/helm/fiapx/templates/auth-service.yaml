@@ -1,0 +1,72 @@
+{{- $ctx := dict "name" "auth-service" "root" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-service
+  labels:
+    {{- include "fiapx.labels" $ctx | nindent 4 }}
+spec:
+  # Sem "replicas": quem define é o HPA.
+  selector:
+    matchLabels:
+      {{- include "fiapx.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fiapx.labels" $ctx | nindent 8 }}
+      annotations:
+        prometheus.io/scrape: "true"
+        checksum/secret: {{ toJson .Values.secrets | sha256sum }}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: auth-service
+          image: {{ include "fiapx.image" $ctx }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- include "fiapx.containerSecurity" . | nindent 10 }}
+          ports:
+            - { name: http, containerPort: 8080 }
+          env:
+            - { name: LOG_LEVEL, value: {{ .Values.logLevel | quote }} }
+            {{- include "fiapx.secretEnv" (dict "name" "JWT_SECRET" "key" "jwt-secret") | nindent 12 }}
+            {{- include "fiapx.secretEnv" (dict "name" "DATABASE_URL" "key" "auth-database-url") | nindent 12 }}
+          {{- include "fiapx.probes" . | nindent 10 }}
+          lifecycle:
+            # Dá tempo de o endpoint sair do Service antes de o servidor parar de aceitar conexões.
+            preStop: { sleep: { seconds: 5 } }
+          resources:
+            {{- toYaml .Values.authService.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-service
+  labels:
+    {{- include "fiapx.labels" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "fiapx.selector" $ctx | nindent 4 }}
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: auth-service
+  labels:
+    {{- include "fiapx.labels" $ctx | nindent 4 }}
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: auth-service }
+  minReplicas: {{ .Values.authService.hpa.minReplicas }}
+  maxReplicas: {{ .Values.authService.hpa.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: {{ .Values.authService.hpa.cpu }} }

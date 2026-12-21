@@ -119,9 +119,47 @@ jobs:
       - name: Validar docker-compose.prod.yml
         run: docker compose -f docker-compose.prod.yml config --quiet
 
+  # Sobe a plataforma em um cluster kind com as imagens deste commit e roda o fluxo ponta a ponta.
+  kubernetes:
+    name: Kubernetes (Helm + kind)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Validar chart (helm lint)
+        run: |
+          helm lint deploy/helm/fiapx --strict -f deploy/helm/fiapx/values-local.yaml
+          helm template fiapx deploy/helm/fiapx -f deploy/helm/fiapx/values-local.yaml --set keda.enabled=false > /dev/null
+
+      - name: Instalar ffmpeg (gera o vídeo do teste)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
+      # docker, kind, kubectl e helm já vêm no ubuntu-latest.
+      - name: Subir no kind
+        shell: pwsh
+        run: ./scripts/k8s.ps1 -Build
+
+      - name: Teste ponta a ponta
+        run: bash scripts/smoke.sh
+
+      - name: KEDA lendo a fila
+        run: kubectl -n fiapx wait --for=condition=Ready scaledobject/processor-worker --timeout=120s
+
+      - name: Diagnóstico
+        if: failure()
+        run: |
+          kubectl -n fiapx get pods,hpa,scaledobject -o wide || true
+          kubectl -n fiapx get events --sort-by=.lastTimestamp | tail -50 || true
+          for app in auth-service video-service processor-worker notification-service gateway; do
+            echo "== $app"
+            kubectl -n fiapx logs -l app.kubernetes.io/name=$app --tail=50 --prefix || true
+          done
+
   images:
     name: Imagem ${{ matrix.service }}
-    needs: [quality, sonar, compose]
+    needs: [quality, sonar, compose, kubernetes]
     runs-on: ubuntu-latest
     permissions:
       contents: read

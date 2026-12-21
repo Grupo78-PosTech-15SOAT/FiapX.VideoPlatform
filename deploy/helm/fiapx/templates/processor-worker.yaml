@@ -1,0 +1,93 @@
+{{- $ctx := dict "name" "processor-worker" "root" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: processor-worker
+  labels:
+    {{- include "fiapx.labels" $ctx | nindent 4 }}
+spec:
+  {{- if not .Values.keda.enabled }}
+  replicas: {{ .Values.processorWorker.replicas }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "fiapx.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fiapx.labels" $ctx | nindent 8 }}
+      annotations:
+        prometheus.io/scrape: "true"
+        checksum/secret: {{ toJson .Values.secrets | sha256sum }}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.processorWorker.terminationGracePeriodSeconds }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: processor-worker
+          image: {{ include "fiapx.image" $ctx }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- include "fiapx.containerSecurity" . | nindent 10 }}
+          ports:
+            - { name: http, containerPort: 9100 }
+          env:
+            - { name: LOG_LEVEL, value: {{ .Values.logLevel | quote }} }
+            {{- include "fiapx.rabbitmqEnv" . | nindent 12 }}
+            {{- include "fiapx.minioEnv" . | nindent 12 }}
+            - { name: WORKER_CONCURRENCY, value: {{ .Values.processorWorker.concurrency | quote }} }
+            - { name: MAX_ATTEMPTS, value: {{ .Values.processorWorker.maxAttempts | quote }} }
+            - { name: FRAME_FPS, value: {{ .Values.processorWorker.frameFps | quote }} }
+          volumeMounts:
+            - { name: work, mountPath: /work }
+          {{- include "fiapx.probes" . | nindent 10 }}
+          resources:
+            {{- toYaml .Values.processorWorker.resources | nindent 12 }}
+      volumes:
+        # Vídeo, frames e zip temporários; apagados ao fim de cada processamento.
+        - name: work
+          emptyDir: {}
+{{- if .Values.keda.enabled }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: rabbitmq
+  labels:
+    {{- include "fiapx.labels" $ctx | nindent 4 }}
+spec:
+  secretTargetRef:
+    - { parameter: host, name: fiapx-secrets, key: rabbitmq-management-url }
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: processor-worker
+  labels:
+    {{- include "fiapx.labels" $ctx | nindent 4 }}
+spec:
+  scaleTargetRef: { name: processor-worker }
+  minReplicaCount: {{ .Values.keda.minReplicas }}
+  maxReplicaCount: {{ .Values.keda.maxReplicas }}
+  pollingInterval: 5
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: {{ .Values.keda.scaleDownStabilizationSeconds }}
+  triggers:
+    - type: rabbitmq
+      authenticationRef: { name: rabbitmq }
+      metadata:
+        # Via HTTP a contagem inclui os vídeos em processamento (unacked). Via AMQP só viriam os que
+        # aguardam, e a escala cairia enquanto os workers ainda estão ocupados.
+        protocol: http
+        vhostName: /
+        queueName: video.process
+        mode: QueueLength
+        value: {{ .Values.keda.videosPerReplica | quote }}
+{{- end }}

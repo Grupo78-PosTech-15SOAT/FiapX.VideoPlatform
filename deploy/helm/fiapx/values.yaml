@@ -1,0 +1,85 @@
+# Valores padrão. Para o cluster local (kind), veja também values-local.yaml.
+
+image:
+  # Imagem final: <registry>/fiapx-<serviço>:<tag>
+  registry: ghcr.io/grupo78-postech-15soat
+  tag: latest
+  pullPolicy: IfNotPresent
+
+# Hash dos ConfigMaps criados a partir do repositório (scripts/k8s.ps1). Quando muda, reinicia os pods que os usam.
+configChecksum: ""
+
+# Credenciais: obrigatórias e sem valor padrão, para ninguém instalar com senhas conhecidas.
+# As de demonstração do cluster local estão em values-local.yaml.
+secrets:
+  jwtSecret: ""
+  postgresPassword: ""
+  # Precisam ser as mesmas senhas de db/init/01-databases.sql.
+  authDatabasePassword: ""
+  videoDatabasePassword: ""
+  rabbitmqUser: fiapx
+  rabbitmqPassword: ""
+  minioUser: fiapx
+  minioPassword: ""
+  grafanaPassword: ""
+
+logLevel: info
+# Endereço público da aplicação, usado nos links dos e-mails.
+appUrl: http://localhost:8080
+
+authService:
+  resources:
+    requests: { cpu: 100m, memory: 32Mi, ephemeral-storage: 50Mi }
+    limits: { memory: 128Mi, ephemeral-storage: 1Gi }
+  hpa: { minReplicas: 2, maxReplicas: 5, cpu: 70 }
+
+videoService:
+  maxUploadMb: 1024
+  # Cada upload em andamento usa um buffer de 16 MiB.
+  resources:
+    requests: { cpu: 100m, memory: 128Mi, ephemeral-storage: 50Mi }
+    limits: { memory: 768Mi, ephemeral-storage: 1Gi }
+  hpa: { minReplicas: 2, maxReplicas: 5, cpu: 70 }
+
+processorWorker:
+  concurrency: 2
+  maxAttempts: 3
+  frameFps: 1
+  # Usado somente com keda.enabled=false.
+  replicas: 2
+  # Tempo para concluir o vídeo em andamento antes de o pod ser encerrado (PROCESSING_TIMEOUT é 30 min).
+  terminationGracePeriodSeconds: 1860
+  # O disco temporário guarda o vídeo, os frames (PNG) e o zip de cada processamento simultâneo.
+  resources:
+    requests: { cpu: 250m, memory: 256Mi, ephemeral-storage: 1Gi }
+    limits: { cpu: "1", memory: 1Gi, ephemeral-storage: 10Gi }
+
+notificationService:
+  notifyOnSuccess: true
+  resources:
+    requests: { cpu: 25m, memory: 32Mi, ephemeral-storage: 50Mi }
+    limits: { memory: 128Mi, ephemeral-storage: 1Gi }
+
+# Escala o worker pela fila video.process. Requer o operador KEDA instalado no cluster.
+keda:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 5
+  # Vídeos (aguardando + em processamento) por réplica. O ideal é acompanhar processorWorker.concurrency.
+  videosPerReplica: 2
+  scaleDownStabilizationSeconds: 60
+
+# Tipo dos serviços acessados de fora do cluster. Com NodePort, informe também nodePort.
+gateway:
+  service: { type: ClusterIP }
+grafana:
+  service: { type: ClusterIP }
+mailpit:
+  service: { type: ClusterIP }
+rabbitmq:
+  service: { type: ClusterIP }
+
+storage:
+  postgres: 2Gi
+  rabbitmq: 1Gi
+  minio: 10Gi

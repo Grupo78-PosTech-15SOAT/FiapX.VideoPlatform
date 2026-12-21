@@ -1,0 +1,68 @@
+{{- $ctx := dict "name" "grafana" "root" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  labels:
+    {{- include "fiapx.labels" $ctx | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "fiapx.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "fiapx.labels" $ctx | nindent 8 }}
+      annotations:
+        checksum/config: {{ .Values.configChecksum | quote }}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      containers:
+        - name: grafana
+          image: grafana/grafana:11.6.0
+          ports:
+            - { name: http, containerPort: 3000 }
+          env:
+            - { name: GF_SECURITY_ADMIN_USER, value: admin }
+            {{- include "fiapx.secretEnv" (dict "name" "GF_SECURITY_ADMIN_PASSWORD" "key" "grafana-password") | nindent 12 }}
+            - { name: GF_AUTH_ANONYMOUS_ENABLED, value: "true" }
+            - { name: GF_AUTH_ANONYMOUS_ORG_ROLE, value: Viewer }
+            - { name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH, value: /var/lib/grafana/dashboards/fiapx.json }
+          volumeMounts:
+            - { name: datasources, mountPath: /etc/grafana/provisioning/datasources, readOnly: true }
+            - { name: providers, mountPath: /etc/grafana/provisioning/dashboards, readOnly: true }
+            - { name: dashboards, mountPath: /var/lib/grafana/dashboards, readOnly: true }
+          readinessProbe:
+            httpGet: { path: /api/health, port: http }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 50m, memory: 128Mi, ephemeral-storage: 50Mi }
+            limits: { memory: 512Mi, ephemeral-storage: 1Gi }
+      volumes:
+        # Criados por scripts/k8s.ps1 a partir de deploy/grafana.
+        - name: datasources
+          configMap: { name: fiapx-grafana-datasources }
+        - name: providers
+          configMap: { name: fiapx-grafana-providers }
+        - name: dashboards
+          configMap: { name: fiapx-grafana-dashboards }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  labels:
+    {{- include "fiapx.labels" $ctx | nindent 4 }}
+spec:
+  type: {{ .Values.grafana.service.type }}
+  selector:
+    {{- include "fiapx.selector" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+      {{- with .Values.grafana.service.nodePort }}
+      nodePort: {{ . }}
+      {{- end }}

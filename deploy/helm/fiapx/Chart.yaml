@@ -1,0 +1,7 @@
+apiVersion: v2
+name: fiapx
+description: FIAP X - plataforma de processamento de vídeos (microsserviços, infraestrutura e observabilidade)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.30.0-0"
