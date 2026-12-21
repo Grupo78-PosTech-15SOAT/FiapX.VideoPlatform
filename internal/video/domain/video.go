@@ -52,6 +52,7 @@ type Video struct {
 var (
 	ErrNotFound          = errors.New("vídeo não encontrado")
 	ErrNotReady          = errors.New("o vídeo ainda não terminou de ser processado")
+	ErrProcessingFailed  = errors.New("o processamento do vídeo falhou; não há arquivo para baixar")
 	ErrUnsupportedFormat = errors.New("formato não suportado; use mp4, avi, mov, mkv, wmv, flv ou webm")
 	ErrEmptyFile         = errors.New("arquivo vazio")
 	ErrFileTooLarge      = errors.New("arquivo excede o tamanho máximo permitido")
